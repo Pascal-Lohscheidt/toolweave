@@ -1,0 +1,25 @@
+{
+  "name": "@toolweave-examples/benchmark",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bench": "jiti scripts/run-bench.ts",
+    "bench:help": "jiti scripts/run-bench.ts --help",
+    "smoke-graders": "jiti scripts/smoke-graders.ts",
+    "venv": "bash scripts/setup-venv.sh"
+  },
+  "dependencies": {
+    "@langchain/anthropic": "^1.0.0",
+    "@langchain/core": "^1.0.0",
+    "@langchain/langgraph": "^1.0.0",
+    "@langchain/openai": "^1.0.0",
+    "dotenv": "^17.0.0",
+    "toolweave": "workspace:*",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "jiti": "^2.7.0",
+    "typescript": "^5.9.0"
+  }
+}

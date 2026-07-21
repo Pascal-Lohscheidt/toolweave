@@ -27,6 +27,9 @@ toolweave itself **never calls an LLM**. It is a runtime, not a framework: you h
 declarations file and a single `execute_typescript` tool, and any agent loop — LangGraph,
 Claude API tool use, your own `while` loop — drives repair and execution.
 
+> **Integrating toolweave with a coding agent?** [`AGENTS.md`](./AGENTS.md) is a dense,
+> agent-oriented briefing on how it works in principle and how to wire it up quickly.
+
 ## See it repair itself
 
 A mistake gpt-4o-mini actually makes in [`examples/langgraph-agent`](./examples/langgraph-agent):
@@ -243,6 +246,8 @@ no `.wasm` resolution issues in bundlers or test runners):
 - [`examples/langgraph-agent`](./examples/langgraph-agent) — a ReAct agent over a ten-tool
   in-memory shop backend, with a chat UI that shows each generated program, the sandbox result,
   and the repair loop live.
+- [`examples/benchmark`](./examples/benchmark) — opt-in LangGraph A/B: classic multi-tool ReAct
+  vs code-mode (`execute_typescript`); jiti writes `results/latest.json`, Python notebooks plot.
 
 ## Development
 
