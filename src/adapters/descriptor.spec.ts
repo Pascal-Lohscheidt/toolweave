@@ -74,4 +74,12 @@ describe('asTool', () => {
     expect(text).toContain('exceeded its timeout limit');
     await fast.dispose();
   }, 10_000);
+
+  it('truncates oversized tool output when maxOutputChars is exceeded', async () => {
+    const capped = asTool(runtime, { maxOutputChars: 30 });
+    const text = await capped.execute({
+      code: "return await echo({ message: 'abcdefghijklmnopqrstuvwxyz0123456789' });",
+    });
+    expect(text).toContain('... (output truncated at 30 chars)');
+  });
 });

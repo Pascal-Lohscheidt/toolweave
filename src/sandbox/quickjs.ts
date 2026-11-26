@@ -15,7 +15,7 @@ import {
 import type { Sandbox, SandboxBinding, SandboxLimits, SandboxRunOptions } from '../types';
 import { errorToHandle, formatLogLine, marshalToHandle } from './marshal';
 
-const DEFAULT_LIMITS: SandboxLimits = { timeoutMs: 10_000, memoryMb: 64 };
+const DEFAULT_LIMITS: SandboxLimits = { timeoutMs: 10_000, cpuTimeoutMs: 500, memoryMb: 64 };
 
 // The wasm module is immutable after load; share it process-wide per variant.
 const moduleCache = new Map<QuickJSSyncVariant, Promise<QuickJSWASMModule>>();
@@ -69,9 +69,16 @@ export class QuickJSSandbox implements Sandbox {
     // exhausts the host stack before QuickJS can raise its own error.
     runtime.setMaxStackSize(256 * 1024);
     const deadline = Date.now() + limits.timeoutMs;
+    const cpuBudgetMs = Math.min(limits.timeoutMs, limits.cpuTimeoutMs ?? 500);
+    let sliceDeadline = Date.now() + cpuBudgetMs;
+    const resetSlice = () => {
+      sliceDeadline = Date.now() + cpuBudgetMs;
+    };
     let interrupted = false;
+    let memoryExceeded = false;
     runtime.setInterruptHandler(() => {
-      if (Date.now() > deadline) {
+      const now = Date.now();
+      if (now > deadline || now > sliceDeadline) {
         interrupted = true;
         return true;
       }
@@ -90,12 +97,23 @@ export class QuickJSSandbox implements Sandbox {
     try {
       this.installConsole(context, options?.onLog);
       for (const [name, fn] of Object.entries(bindings)) {
-        this.installBinding(context, name, fn, () => alive, pending);
+        this.installBinding(
+          context,
+          name,
+          fn,
+          () => alive,
+          pending,
+          resetSlice,
+          () => {
+            memoryExceeded = true;
+          },
+        );
       }
 
+      resetSlice();
       const evalResult = context.evalCode(js, 'program.js');
       if ('error' in evalResult && evalResult.error !== undefined) {
-        throw this.toSandboxError(context, evalResult.error, interrupted);
+        throw this.toSandboxError(context, evalResult.error, interrupted, memoryExceeded);
       }
       const promiseHandle = context.unwrapResult(evalResult);
       settled = context.resolvePromise(promiseHandle);
@@ -111,11 +129,14 @@ export class QuickJSSandbox implements Sandbox {
       }
       settledConsumed = true;
       if ('error' in outcome && outcome.error !== undefined) {
-        throw this.toSandboxError(context, outcome.error, interrupted);
+        throw this.toSandboxError(context, outcome.error, interrupted, memoryExceeded);
       }
       const valueHandle = context.unwrapResult(outcome);
       const value = context.dump(valueHandle);
       valueHandle.dispose();
+      if (memoryExceeded) {
+        throw new SandboxMemoryError('Program exceeded its memory limit.');
+      }
       return value;
     } finally {
       // Cancel outstanding host calls so the guest promise graph settles and
@@ -184,6 +205,8 @@ export class QuickJSSandbox implements Sandbox {
     fn: SandboxBinding,
     isAlive: () => boolean,
     pending: Set<QuickJSDeferredPromise>,
+    resetSlice: () => void,
+    onMemoryExceeded: () => void,
   ): void {
     context
       .newFunction(name, (...argHandles) => {
@@ -193,26 +216,62 @@ export class QuickJSSandbox implements Sandbox {
         fn(...args).then(
           (value) => {
             if (!isAlive() || !pending.has(deferred)) return;
-            marshalToHandle(context, value).consume((h) => deferred.resolve(h));
+            try {
+              marshalToHandle(context, value).consume((h) => deferred.resolve(h));
+            } catch (marshalError: unknown) {
+              this.rejectDeferredSafely(context, deferred, marshalError, onMemoryExceeded);
+            }
           },
           (error: unknown) => {
             if (!isAlive() || !pending.has(deferred)) return;
-            errorToHandle(context, error).consume((h) => deferred.reject(h));
+            this.rejectDeferredSafely(context, deferred, error, onMemoryExceeded);
           },
         );
         deferred.settled.then(() => {
           pending.delete(deferred);
-          if (isAlive()) context.runtime.executePendingJobs();
+          if (isAlive()) {
+            resetSlice();
+            /* v8 ignore start -- executePendingJobs throws only on catastrophic runtime corruption */
+            try {
+              context.runtime.executePendingJobs();
+            } catch {
+              // Handled via settled promise rejection.
+            }
+            /* v8 ignore stop */
+          }
         });
         return deferred.handle;
       })
       .consume((f) => context.setProp(context.global, name, f));
   }
 
+  private rejectDeferredSafely(
+    context: QuickJSContext,
+    deferred: QuickJSDeferredPromise,
+    error: unknown,
+    onMemoryExceeded: () => void,
+  ): void {
+    const text = error instanceof Error ? error.message : String(error);
+    if (/out of memory/i.test(text)) onMemoryExceeded();
+    try {
+      errorToHandle(context, error).consume((h) => deferred.reject(h));
+    } catch {
+      /* v8 ignore start -- defensive: only reached if QuickJS cannot allocate even a tiny Error handle */
+      onMemoryExceeded();
+      try {
+        deferred.reject(context.undefined);
+      } catch {
+        // Context already torn down or deferred already settled.
+      }
+      /* v8 ignore stop */
+    }
+  }
+
   private toSandboxError(
     context: QuickJSContext,
     errorHandle: Parameters<QuickJSContext['dump']>[0],
     interrupted: boolean,
+    memoryExceeded: boolean,
   ): SandboxError {
     const dumped: unknown = context.dump(errorHandle);
     errorHandle.dispose();
@@ -222,6 +281,9 @@ export class QuickJSSandbox implements Sandbox {
         : { name: 'Error', message: String(dumped) };
     const message = err.message ?? 'Unknown guest error';
 
+    if (memoryExceeded) {
+      return new SandboxMemoryError('Program exceeded its memory limit.');
+    }
     if (interrupted || /interrupted/i.test(message)) {
       return new SandboxTimeoutError('Program exceeded its time budget and was interrupted.');
     }

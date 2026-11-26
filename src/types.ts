@@ -28,8 +28,23 @@ export type SandboxBinding = (...args: unknown[]) => Promise<unknown>;
 export interface SandboxLimits {
   /** Wall-clock budget for the whole program run, including awaited tool calls. */
   timeoutMs: number;
+  /**
+   * Synchronous guest CPU budget per event-loop turn before QuickJS interrupts.
+   * Prevents CPU busy-loops from freezing the host Node.js event loop for the
+   * full `timeoutMs` while still allowing slow async tool `await`s.
+   * @default 500
+   */
+  cpuTimeoutMs?: number;
   /** Hard cap on guest heap memory. */
   memoryMb: number;
+  /** Maximum host tool calls allowed in a single program run. @default 100 */
+  maxToolCalls?: number;
+  /** Maximum host tool calls executing concurrently in a single program run. @default 16 */
+  maxConcurrentToolCalls?: number;
+  /** Maximum console log lines retained per run. @default 200 */
+  maxLogs?: number;
+  /** Maximum characters retained per console log line. @default 4096 */
+  maxLogLineChars?: number;
 }
 
 export interface SandboxRunOptions {
@@ -61,7 +76,12 @@ export type ExecutionResult =
       error: { name: string; message: string; line?: number; guestStack?: string };
       logs: string[];
     }
-  | { ok: false; phase: 'limit'; kind: 'timeout' | 'memory' | 'stack'; logs: string[] };
+  | {
+      ok: false;
+      phase: 'limit';
+      kind: 'timeout' | 'memory' | 'stack' | 'tool-calls';
+      logs: string[];
+    };
 
 export type CheckerKind = 'tsgo' | 'in-process' | 'none';
 export type SandboxKind = 'quickjs';

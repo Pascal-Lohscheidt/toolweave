@@ -166,7 +166,7 @@ type ExecutionResult =
       error: { name: string; message: string; line?: number };
       logs: string[];
     }
-  | { ok: false; phase: 'limit'; kind: 'timeout' | 'memory' | 'stack'; logs: string[] };
+  | { ok: false; phase: 'limit'; kind: 'timeout' | 'memory' | 'stack' | 'tool-calls'; logs: string[] };
 ```
 
 `asTool(runtime)` renders these as model-friendly text: numbered diagnostics with a countdown of

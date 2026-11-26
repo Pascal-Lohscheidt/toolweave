@@ -1,7 +1,7 @@
 export { createRuntime } from './runtime';
 export type { RuntimeOptions, ToolweaveRuntime } from './runtime';
 export { asTool } from './adapters/descriptor';
-export type { ExecuteTypescriptToolDescriptor } from './adapters/descriptor';
+export type { AsToolOptions, ExecuteTypescriptToolDescriptor } from './adapters/descriptor';
 export { generateDeclarations } from './tools/codegen';
 export { NoneChecker } from './checker/none';
 export { InProcessChecker } from './checker/inprocess';
@@ -30,6 +30,7 @@ export {
   SandboxRuntimeError,
   SandboxStackError,
   SandboxTimeoutError,
+  SandboxToolCallLimitError,
   ToolCallError,
   ToolDefinitionError,
   ToolweaveError,

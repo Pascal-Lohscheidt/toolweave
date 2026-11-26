@@ -59,6 +59,107 @@ describe('limits', () => {
     );
     expect(result).toMatchObject({ ok: false, phase: 'limit', kind: 'stack' });
   }, 10_000);
+
+  it('enforces maxToolCalls even when guest code swallows rejections', async () => {
+    let calls = 0;
+    const counted = defineTool({
+      name: 'counted',
+      description: 'Count invocations',
+      input: z.object({}),
+      output: z.number(),
+      impl: async () => ++calls,
+    });
+    const capped = createRuntime({
+      tools: [counted],
+      checker: 'none',
+      limits: { timeoutMs: 2_000, memoryMb: 16, maxToolCalls: 3 },
+    });
+
+    const uncaught = await capped.execute(
+      'for (let i = 0; i < 10; i++) await counted({});\nreturn null;',
+    );
+    expect(uncaught).toMatchObject({ ok: false, phase: 'limit', kind: 'tool-calls' });
+    expect(calls).toBe(3);
+
+    calls = 0;
+    const swallowed = await capped.execute(
+      'for (let i = 0; i < 10; i++) { try { await counted({}); } catch {} }\nreturn "done";',
+    );
+    expect(swallowed).toMatchObject({ ok: false, phase: 'limit', kind: 'tool-calls' });
+    expect(calls).toBe(3);
+
+    await capped.dispose();
+  }, 10_000);
+
+  it('throttles in-flight calls to maxConcurrentToolCalls and aborts queued calls on timeout', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const gated = defineTool({
+      name: 'gated',
+      description: 'Short async work',
+      input: z.object({ ms: z.number() }),
+      output: z.number(),
+      impl: async ({ ms }) => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, ms));
+        inFlight--;
+        return ms;
+      },
+    });
+    const throttled = createRuntime({
+      tools: [gated],
+      checker: 'none',
+      limits: { timeoutMs: 2_000, memoryMb: 16, maxConcurrentToolCalls: 2 },
+    });
+    const ok = await throttled.execute(
+      'return await Promise.all([1, 2, 3, 4, 5, 6].map(() => gated({ ms: 20 })));',
+    );
+    expect(ok).toMatchObject({ ok: true, value: [20, 20, 20, 20, 20, 20] });
+    expect(peak).toBe(2);
+    await throttled.dispose();
+
+    // Queued waiters are drained cleanly when a run hits its wall-clock timeout.
+    let started = 0;
+    const hung = defineTool({
+      name: 'hung',
+      description: 'Slow call',
+      input: z.object({}),
+      output: z.null(),
+      impl: async () => {
+        started++;
+        await new Promise((r) => setTimeout(r, 500));
+        return null;
+      },
+    });
+    const timedOut = createRuntime({
+      tools: [hung],
+      checker: 'none',
+      limits: { timeoutMs: 80, memoryMb: 16, maxConcurrentToolCalls: 1 },
+    });
+    const res = await timedOut.execute('return await Promise.all([hung({}), hung({}), hung({})]);');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(res).toMatchObject({ ok: false, phase: 'limit', kind: 'timeout' });
+    expect(started).toBe(1);
+    await timedOut.dispose();
+  }, 10_000);
+
+  it('bounds console log count and per-line length', async () => {
+    const noisy = createRuntime({
+      tools: [noop],
+      checker: 'none',
+      limits: { timeoutMs: 2_000, memoryMb: 16, maxLogs: 3, maxLogLineChars: 5 },
+    });
+    const res = await noisy.execute(
+      'console.log("abcdefghij");\nfor (let i = 0; i < 10; i++) console.log(String(i));\nreturn 1;',
+    );
+    expect(res).toEqual({
+      ok: true,
+      value: 1,
+      logs: ['abcde... (truncated)', '0', '1', '... (truncated after 3 log lines)'],
+    });
+    await noisy.dispose();
+  }, 10_000);
 });
 
 describe('concurrency', () => {

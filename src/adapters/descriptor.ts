@@ -17,12 +17,23 @@ export interface ExecuteTypescriptToolDescriptor {
   execute(input: { code: string }): Promise<string>;
 }
 
+export interface AsToolOptions {
+  /** Maximum characters for the serialized tool output returned to the model. @default 64_000 */
+  maxOutputChars?: number;
+}
+
+const DEFAULT_MAX_OUTPUT_CHARS = 64_000;
+
 /**
  * Package a runtime's whole check → repair → execute loop as one tool.
  * Built entirely on the public runtime interface — custom adapters can do
  * the same, or wrap this descriptor.
  */
-export function asTool(runtime: ToolweaveRuntime): ExecuteTypescriptToolDescriptor {
+export function asTool(
+  runtime: ToolweaveRuntime,
+  options?: AsToolOptions,
+): ExecuteTypescriptToolDescriptor {
+  const maxOutputChars = options?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
   return {
     name: 'execute_typescript',
     description: buildToolDescription(runtime.declarations()),
@@ -39,8 +50,14 @@ export function asTool(runtime: ToolweaveRuntime): ExecuteTypescriptToolDescript
       },
       required: ['code'],
     },
-    execute: async ({ code }) => renderResult(await runtime.execute(code)),
+    execute: async ({ code }) =>
+      capOutput(renderResult(await runtime.execute(code)), maxOutputChars),
   };
+}
+
+function capOutput(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars)}\n... (output truncated at ${maxChars} chars)`;
 }
 
 function renderResult(result: ExecutionResult): string {

@@ -36,6 +36,11 @@ export class SandboxStackError extends SandboxError {
   readonly kind = 'stack';
 }
 
+/** The program exceeded its per-run host tool call budget. */
+export class SandboxToolCallLimitError extends SandboxError {
+  readonly kind = 'tool-calls';
+}
+
 /** An uncaught exception inside the guest program. */
 export class SandboxRuntimeError extends SandboxError {
   readonly guestName: string;

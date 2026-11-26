@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SandboxRuntimeError, SandboxTimeoutError } from '../errors';
+import { SandboxMemoryError, SandboxRuntimeError, SandboxTimeoutError } from '../errors';
 import { QuickJSSandbox } from './quickjs';
 
 const sandbox = new QuickJSSandbox();
@@ -130,5 +130,52 @@ describe('QuickJSSandbox', () => {
         { limits: { timeoutMs: 5_000, memoryMb: 8 } },
       ),
     ).rejects.toThrow(/memory|time/i);
+  }, 10_000);
+
+  it('turns marshaling OOM on large tool return values into SandboxMemoryError without unhandled rejections', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (err: unknown) => unhandled.push(err);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await expect(
+        run(
+          'async function __main__() { return await huge(); }\n__main__();',
+          { huge: async () => 'x'.repeat(10 * 1024 * 1024) },
+          { limits: { timeoutMs: 2_000, memoryMb: 4 } },
+        ),
+      ).rejects.toThrow(SandboxMemoryError);
+
+      // Even if guest code catches the rejected tool promise, memoryExceeded still aborts the run.
+      await expect(
+        run(
+          "async function __main__() { try { await huge(); } catch {} return 'survived'; }\n__main__();",
+          { huge: async () => 'x'.repeat(10 * 1024 * 1024) },
+          { limits: { timeoutMs: 2_000, memoryMb: 4 } },
+        ),
+      ).rejects.toThrow(SandboxMemoryError);
+
+      await new Promise((r) => setTimeout(r, 30));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  }, 10_000);
+
+  it('enforces per-turn cpuTimeoutMs on busy loops while allowing longer async tool waits', async () => {
+    const limits = { timeoutMs: 2_000, cpuTimeoutMs: 80, memoryMb: 32 };
+    // Three 50ms async tool waits (~150ms wall-clock > 80ms cpuTimeoutMs) succeed.
+    const ok = await run(
+      'async function __main__() { await wait(); await wait(); await wait(); return 42; }\n__main__();',
+      { wait: () => new Promise((r) => setTimeout(() => r(null), 50)) },
+      { limits },
+    );
+    expect(ok).toBe(42);
+
+    // A synchronous CPU busy-loop interrupts near cpuTimeoutMs instead of waiting 2,000ms.
+    const start = Date.now();
+    await expect(
+      run('async function __main__() { while (true) {} }\n__main__();', {}, { limits }),
+    ).rejects.toThrow(SandboxTimeoutError);
+    expect(Date.now() - start).toBeLessThan(600);
   }, 10_000);
 });

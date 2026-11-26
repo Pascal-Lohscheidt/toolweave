@@ -4,6 +4,7 @@ import {
   SandboxRuntimeError,
   SandboxStackError,
   SandboxTimeoutError,
+  SandboxToolCallLimitError,
   ToolCallError,
 } from './errors';
 import { EXECUTE_SUFFIX, wrapProgram } from './program/wrap';
@@ -51,15 +52,23 @@ export interface ToolweaveRuntime {
   dispose(): Promise<void>;
 }
 
-const DEFAULT_LIMITS: SandboxLimits = { timeoutMs: 10_000, memoryMb: 64 };
+const DEFAULT_LIMITS: Required<SandboxLimits> = {
+  timeoutMs: 10_000,
+  cpuTimeoutMs: 500,
+  memoryMb: 64,
+  maxToolCalls: 100,
+  maxConcurrentToolCalls: 16,
+  maxLogs: 200,
+  maxLogLineChars: 4_096,
+};
 
 export function createRuntime(options: RuntimeOptions): ToolweaveRuntime {
   const decls = generateDeclarations(options.tools);
   const checker = resolveChecker(options.checker ?? 'tsgo');
   const sandbox = resolveSandbox(options.sandbox ?? 'quickjs');
-  const limits = { ...DEFAULT_LIMITS, ...options.limits };
+  const limits: Required<SandboxLimits> = { ...DEFAULT_LIMITS, ...options.limits };
   const maxRepairs = options.maxRepairs ?? 2;
-  const bindings = buildBindings(options.tools);
+  const baseBindings = buildBindings(options.tools);
   let repairAttempts = 0;
 
   async function execute(code: string): Promise<ExecutionResult> {
@@ -79,13 +88,39 @@ export function createRuntime(options: RuntimeOptions): ToolweaveRuntime {
     const wrapped = wrapProgram(code);
     const js = stripTypes(wrapped.text) + EXECUTE_SUFFIX;
     const logs: string[] = [];
+    let logsTruncated = false;
+    const onLog = (line: string) => {
+      if (logs.length >= limits.maxLogs) {
+        if (!logsTruncated) {
+          logsTruncated = true;
+          logs.push(`... (truncated after ${limits.maxLogs} log lines)`);
+        }
+        return;
+      }
+      logs.push(
+        line.length > limits.maxLogLineChars
+          ? `${line.slice(0, limits.maxLogLineChars)}... (truncated)`
+          : line,
+      );
+    };
+    const gate = createRunBindings(
+      baseBindings,
+      limits.maxToolCalls,
+      limits.maxConcurrentToolCalls,
+    );
     try {
-      const value = await sandbox.run(js, bindings, {
+      const value = await sandbox.run(js, gate.bindings, {
         limits,
-        onLog: (line) => logs.push(line),
+        onLog,
       });
+      if (gate.exceededToolCalls()) {
+        return { ok: false, phase: 'limit', kind: 'tool-calls', logs };
+      }
       return { ok: true, value, logs };
     } catch (error) {
+      if (gate.exceededToolCalls()) {
+        return { ok: false, phase: 'limit', kind: 'tool-calls', logs };
+      }
       const limitKind =
         error instanceof SandboxTimeoutError
           ? 'timeout'
@@ -112,6 +147,8 @@ export function createRuntime(options: RuntimeOptions): ToolweaveRuntime {
         };
       }
       throw error;
+    } finally {
+      gate.abortQueued();
     }
   }
 
@@ -178,6 +215,57 @@ function buildBindings(tools: readonly AnyTool[]): Record<string, SandboxBinding
     };
   }
   return bindings;
+}
+
+function createRunBindings(
+  baseBindings: Record<string, SandboxBinding>,
+  maxToolCalls: number,
+  maxConcurrentToolCalls: number,
+): {
+  bindings: Record<string, SandboxBinding>;
+  exceededToolCalls: () => boolean;
+  abortQueued: () => void;
+} {
+  let totalCalls = 0;
+  let exceeded = false;
+  let active = 0;
+  let aborted = false;
+  const waiters: Array<() => void> = [];
+
+  const bindings: Record<string, SandboxBinding> = {};
+  for (const [name, fn] of Object.entries(baseBindings)) {
+    bindings[name] = async (...args: unknown[]) => {
+      totalCalls++;
+      if (totalCalls > maxToolCalls) {
+        exceeded = true;
+        throw new SandboxToolCallLimitError(
+          `Program exceeded the maximum of ${maxToolCalls} tool calls per run.`,
+        );
+      }
+      if (active >= maxConcurrentToolCalls) {
+        await new Promise<void>((resolve) => waiters.push(resolve));
+      }
+      if (aborted) {
+        throw new SandboxTimeoutError('Execution cancelled.');
+      }
+      active++;
+      try {
+        return await fn(...args);
+      } finally {
+        active--;
+        waiters.shift()?.();
+      }
+    };
+  }
+
+  return {
+    bindings,
+    exceededToolCalls: () => exceeded,
+    abortQueued: () => {
+      aborted = true;
+      while (waiters.length > 0) waiters.shift()?.();
+    },
+  };
 }
 
 function formatZodError(error: z.ZodError): string {

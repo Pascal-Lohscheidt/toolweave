@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { QuickJSSyncVariant } from 'quickjs-emscripten-core';
 import debugVariant from '@jitl/quickjs-singlefile-mjs-debug-sync';
-import { SandboxRuntimeError, SandboxTimeoutError } from '../src/errors';
+import { SandboxMemoryError, SandboxRuntimeError, SandboxTimeoutError } from '../src/errors';
 import { QuickJSSandbox } from '../src/sandbox/quickjs';
 
 // The debug wasm build asserts on leaked handles and GC objects at dispose
@@ -34,6 +34,16 @@ describe('handle-leak checks (debug variant)', () => {
         { limits: { timeoutMs: 150, memoryMb: 64 } },
       ),
     ).rejects.toThrow(SandboxTimeoutError);
+  }, 10_000);
+
+  it('leaks nothing when marshaling a tool return value hits guest OOM', async () => {
+    await expect(
+      sandbox.run(
+        'async function __main__() { return await huge(); }\n__main__();',
+        { huge: async () => 'x'.repeat(10 * 1024 * 1024) },
+        { limits: { timeoutMs: 2_000, memoryMb: 4 } },
+      ),
+    ).rejects.toThrow(SandboxMemoryError);
   }, 10_000);
 
   it('leaks nothing across repeated runs', async () => {
