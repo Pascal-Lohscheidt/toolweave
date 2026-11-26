@@ -63,34 +63,41 @@ const codeTool = asTool(runtime);
 const result = await runtime.execute(modelWrittenCode);
 ```
 
-For LangGraph, skip `asTool` and use the adapter:
+For LangGraph or the Vercel AI SDK, skip `asTool` and use the built-in adapters:
 
 ```ts
 import { asLangGraphTool } from 'toolweave/adapters/langgraph';
 const agent = createReactAgent({ llm, tools: [asLangGraphTool(runtime)] });
+
+import { asAiTools } from 'toolweave/adapters/ai';
+const result = await generateText({ model, tools: asAiTools(runtime), prompt });
 ```
 
 ## Wiring it into an agent loop (the important part)
 
-1. Put `runtime.declarations()` in your system prompt **or** rely on `asTool(runtime).description`,
-   which already contains them. Do not do both.
+1. Rely on `asTool(runtime).description` (which embeds `runtime.declarations()` by default), **or**
+   put `runtime.declarations()` in a prompt-cached system prompt and pass
+   `{ includeDeclarations: false }` to `asTool` / `asLangGraphTool` / `asAiTools`.
 2. Register the single `execute_typescript` tool. When the model calls it, run `execute(...)`.
 3. `execute()` **never throws** for program-level problems — every outcome is a value you route on:
 
    ```ts
    type ExecutionResult =
-     | { ok: true; value: unknown; logs: string[] }
-     | { ok: false; phase: 'check'; diagnostics: Diagnostic[]; repairsRemaining: number }
-     | { ok: false; phase: 'runtime'; error: { name; message; line? }; logs: string[] }
-     | { ok: false; phase: 'limit'; kind: 'timeout' | 'memory' | 'stack'; logs: string[] };
+     | { ok: true; value: unknown; logs: string[]; stats: ExecutionStats }
+     | { ok: false; phase: 'check'; diagnostics: Diagnostic[]; repairsRemaining: number; stats: ExecutionStats }
+     | { ok: false; phase: 'runtime'; error: { name; message; line? }; logs: string[]; stats: ExecutionStats }
+     | { ok: false; phase: 'limit'; kind: 'timeout' | 'memory' | 'stack' | 'tool-calls'; logs: string[]; stats: ExecutionStats };
    ```
 
-   When you use `asTool`/`asLangGraphTool`, this is already rendered into model-friendly text
+   When you use `asTool`/`asLangGraphTool`/`asAiTools`, this is already rendered into model-friendly text
    (numbered diagnostics with a repair countdown, runtime errors with the mapped source line, a
    hard stop once the budget is spent) — just feed that string back as the tool result and let the
    model try again.
-4. Call **`runtime.resetRepairs()` once per user request** to start a fresh repair budget.
-5. Call `runtime.dispose()` on shutdown to tear down the checker subprocess and sandbox.
+4. For concurrent multi-user servers, call **`const session = runtime.session({ context })`** per
+   user request (shares the warm `tsgo` checker with isolated repair budget and tenant context);
+   for single-user scripts, call `runtime.resetRepairs()` once per user request.
+5. Call `await runtime.dispose()` (or `await using runtime = createRuntime(...)`) on shutdown to
+   tear down the checker subprocess and sandbox.
 
 ## What the model can and cannot write
 

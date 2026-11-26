@@ -52,6 +52,16 @@
         "types": "./dist/adapters/langgraph.d.cts",
         "default": "./dist/adapters/langgraph.cjs"
       }
+    },
+    "./adapters/ai": {
+      "import": {
+        "types": "./dist/adapters/ai.d.mts",
+        "default": "./dist/adapters/ai.mjs"
+      },
+      "require": {
+        "types": "./dist/adapters/ai.d.cts",
+        "default": "./dist/adapters/ai.cjs"
+      }
     }
   },
   "publishConfig": {
@@ -81,6 +91,7 @@
     "@types/node": "^22.20.7",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "@vitest/coverage-v8": "5.1.1",
+    "ai": "^7.0.183",
     "jiti": "^2.7.0",
     "typescript": "^5.9.0",
     "vite-plus": "^1.8.0",
@@ -90,6 +101,7 @@
   "peerDependencies": {
     "@langchain/core": ">=0.3.0",
     "@typescript/native-preview": "*",
+    "ai": ">=5.0.0",
     "typescript": ">=5.5.0 <7",
     "zod": "^4.0.0"
   },
@@ -98,6 +110,9 @@
       "optional": true
     },
     "@typescript/native-preview": {
+      "optional": true
+    },
+    "ai": {
       "optional": true
     },
     "typescript": {

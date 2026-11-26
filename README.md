@@ -138,13 +138,20 @@ declare function searchDocs(input: {
 and writes a plain statement body: `await` is available, `import`/`export` are syntax errors,
 and the result is produced with a top-level `return`.
 
-### LangGraph
+### LangGraph & Vercel AI SDK
 
 ```ts
 import { asLangGraphTool } from 'toolweave/adapters/langgraph';
 import { createReactAgent } from '@langchain/langgraph/prebuilt';
 
 const agent = createReactAgent({ llm, tools: [asLangGraphTool(runtime)] });
+```
+
+```ts
+import { asAiTools } from 'toolweave/adapters/ai';
+import { generateText } from 'ai';
+
+const result = await generateText({ model, tools: asAiTools(runtime), prompt });
 ```
 
 Any framework with a native tool loop works the same way. The [`examples/`](./examples) folder
@@ -158,15 +165,28 @@ needs to react to is in the result:
 
 ```ts
 type ExecutionResult =
-  | { ok: true; value: unknown; logs: string[] }
-  | { ok: false; phase: 'check'; diagnostics: Diagnostic[]; repairsRemaining: number }
+  | { ok: true; value: unknown; logs: string[]; stats: ExecutionStats }
+  | {
+      ok: false;
+      phase: 'check';
+      diagnostics: Diagnostic[];
+      repairsRemaining: number;
+      stats: ExecutionStats;
+    }
   | {
       ok: false;
       phase: 'runtime';
       error: { name: string; message: string; line?: number };
       logs: string[];
+      stats: ExecutionStats;
     }
-  | { ok: false; phase: 'limit'; kind: 'timeout' | 'memory' | 'stack' | 'tool-calls'; logs: string[] };
+  | {
+      ok: false;
+      phase: 'limit';
+      kind: 'timeout' | 'memory' | 'stack' | 'tool-calls';
+      logs: string[];
+      stats: ExecutionStats;
+    };
 ```
 
 `asTool(runtime)` renders these as model-friendly text: numbered diagnostics with a countdown of
@@ -215,16 +235,18 @@ no `.wasm` resolution issues in bundlers or test runners):
 
 ## API at a glance
 
-| Export                                                                                                        | What it does                                                                                  |
-| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `defineTool({ name, description, input, output, impl })`                                                      | Typed tool from Zod schemas; `impl` receives parsed input, its result is validated on return. |
-| `createRuntime({ tools, checker?, sandbox?, maxRepairs?, limits? })`                                          | The runtime; all options have working defaults.                                               |
-| `runtime.declarations()`                                                                                      | The generated `.d.ts` string, if you want it in your system prompt.                           |
-| `runtime.execute(code)`                                                                                       | Check → strip → run. Returns an `ExecutionResult`.                                            |
-| `asTool(runtime)`                                                                                             | Framework-agnostic `execute_typescript` tool descriptor — the port custom adapters build on.  |
-| `runtime.resetRepairs()` / `runtime.dispose()`                                                                | Fresh repair budget / tear down checker subprocess and sandbox.                               |
-| `asLangGraphTool(runtime)`                                                                                    | LangChain `StructuredTool` (subpath `toolweave/adapters/langgraph`).                          |
-| `TsgoChecker`, `InProcessChecker`, `NoneChecker`, `FallbackChecker`, `QuickJSSandbox`, `generateDeclarations` | The building blocks, exported for custom wiring.                                              |
+| Export                                                                                                        | What it does                                                                                          |
+| ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `defineTool({ name, description, input?, output, impl })`                                                     | Typed tool from Zod v4 or any Standard Schema v1; `impl(input, { signal, context, callIndex })`.      |
+| `createRuntime({ tools, checker?, sandbox?, maxRepairs?, limits?, context?, onToolCall? })`                   | The runtime (`await using` supported); all options have working defaults.                             |
+| `runtime.session({ maxRepairs?, context?, onToolCall? })`                                                     | Isolated per-request / per-conversation repair budget & context sharing the warm checker and sandbox. |
+| `runtime.declarations()`                                                                                      | The generated `.d.ts` string, if you want it in a prompt-cached system message.                       |
+| `runtime.execute(code, { signal?, context?, onToolCall? })`                                                   | Check → strip → run. Returns an `ExecutionResult` with `stats`.                                       |
+| `asTool(runtime, { maxOutputChars?, includeDeclarations? })`                                                  | Framework-agnostic `execute_typescript` tool descriptor — the port custom adapters build on.          |
+| `runtime.resetRepairs()` / `runtime.dispose()`                                                                | Fresh repair budget / tear down checker subprocess and sandbox.                                       |
+| `asLangGraphTool(runtime, options?)`                                                                          | LangChain `StructuredTool` (subpath `toolweave/adapters/langgraph`).                                  |
+| `asAiTool(runtime, options?)` / `asAiTools(runtime, options?)`                                                | Vercel AI SDK tool & toolset map (subpath `toolweave/adapters/ai`).                                   |
+| `TsgoChecker`, `InProcessChecker`, `NoneChecker`, `FallbackChecker`, `QuickJSSandbox`, `generateDeclarations` | The building blocks, exported for custom wiring.                                                      |
 
 ## Design principles
 

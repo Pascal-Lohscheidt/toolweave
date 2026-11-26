@@ -82,4 +82,11 @@ describe('asTool', () => {
     });
     expect(text).toContain('... (output truncated at 30 chars)');
   });
+
+  it('omits embedded declarations when includeDeclarations is false', () => {
+    const slim = asTool(runtime, { includeDeclarations: false });
+    expect(slim.description).toContain('Execute a TypeScript program');
+    expect(slim.description).not.toContain('declare function echo');
+    expect(slim.description).not.toContain('Available declarations:');
+  });
 });

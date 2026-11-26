@@ -20,6 +20,13 @@ export interface ExecuteTypescriptToolDescriptor<TCtx = unknown> {
 export interface AsToolOptions {
   /** Maximum characters for the serialized tool output returned to the model. @default 64_000 */
   maxOutputChars?: number;
+  /**
+   * Embed `runtime.declarations()` inside the tool's `description`. Set to
+   * `false` when placing `runtime.declarations()` in a prompt-cached system
+   * prompt instead so declarations are not sent twice.
+   * @default true
+   */
+  includeDeclarations?: boolean;
 }
 
 const DEFAULT_MAX_OUTPUT_CHARS = 64_000;
@@ -34,9 +41,10 @@ export function asTool<TCtx = unknown>(
   options?: AsToolOptions,
 ): ExecuteTypescriptToolDescriptor<TCtx> {
   const maxOutputChars = options?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+  const includeDeclarations = options?.includeDeclarations ?? true;
   return {
     name: 'execute_typescript',
-    description: buildToolDescription(runtime.declarations()),
+    description: buildToolDescription(runtime.declarations(), includeDeclarations),
     inputSchema: z.object({ code: z.string() }),
     inputJsonSchema: {
       type: 'object',
@@ -88,18 +96,19 @@ function renderResult(result: ExecutionResult): string {
   }
 }
 
-function buildToolDescription(decls: string): string {
-  return [
+function buildToolDescription(decls: string, includeDeclarations: boolean): string {
+  const header = [
     'Execute a TypeScript program that orchestrates the declared tools.',
     'Write plain statements (no import/export, no top-level function wrapper);',
     '`await` is available, and the final result must be produced with `return`.',
     'Intermediate data stays out of your context — only the returned value and',
     'console logs come back. The program is type-checked before it runs; if type',
     'errors come back, fix them and resubmit.',
-    '',
-    'Available declarations:',
-    '```typescript',
-    decls.trimEnd(),
-    '```',
-  ].join('\n');
+  ];
+  if (!includeDeclarations) {
+    return header.join('\n');
+  }
+  return [...header, '', 'Available declarations:', '```typescript', decls.trimEnd(), '```'].join(
+    '\n',
+  );
 }

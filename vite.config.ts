@@ -61,6 +61,7 @@ export default defineConfig({
         '**/tools/codegen.ts': { lines: 100 },
         '**/adapters/descriptor.ts': { lines: 100 },
         '**/adapters/langgraph.ts': { lines: 100 },
+        '**/adapters/ai.ts': { lines: 100 },
         '**/checker/none.ts': { lines: 100 },
         '**/checker/fallback.ts': { lines: 100 },
         '**/checker/lsp/jsonrpc.ts': { lines: 100 },
@@ -78,6 +79,7 @@ export default defineConfig({
     entry: {
       index: 'src/index.ts',
       'adapters/langgraph': 'src/adapters/langgraph.ts',
+      'adapters/ai': 'src/adapters/ai.ts',
     },
     format: ['esm', 'cjs'],
     platform: 'node',
@@ -89,6 +91,7 @@ export default defineConfig({
         '@typescript/native-preview',
         'zod',
         '@langchain/core',
+        'ai',
         'quickjs-emscripten-core',
         '@jitl/quickjs-singlefile-mjs-release-sync',
         'amaro',
