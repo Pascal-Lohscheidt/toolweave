@@ -186,16 +186,27 @@ function buildBindings(tools: readonly AnyTool[]): Record<string, SandboxBinding
   const bindings: Record<string, SandboxBinding> = {};
   for (const tool of tools) {
     bindings[tool.name] = async (...args: unknown[]) => {
-      const parsed = tool.input.safeParse(args[0] ?? {});
-      if (!parsed.success) {
-        throw new ToolCallError(
-          tool.name,
-          `Invalid input for tool "${tool.name}": ${formatZodError(parsed.error)}`,
-        );
+      let inputData: unknown = undefined;
+      if (tool.input === undefined) {
+        if (args.length > 0 && args[0] !== undefined) {
+          throw new ToolCallError(
+            tool.name,
+            `Invalid input for tool "${tool.name}": expected no arguments.`,
+          );
+        }
+      } else {
+        const parsed = tool.input.safeParse(args[0] ?? {});
+        if (!parsed.success) {
+          throw new ToolCallError(
+            tool.name,
+            `Invalid input for tool "${tool.name}": ${formatZodError(parsed.error)}`,
+          );
+        }
+        inputData = parsed.data;
       }
       let result: unknown;
       try {
-        result = await tool.impl(parsed.data);
+        result = await (tool.impl as (input: unknown) => unknown)(inputData);
       } catch (cause) {
         throw new ToolCallError(
           tool.name,

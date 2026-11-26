@@ -105,4 +105,28 @@ describe('createRuntime', () => {
     await expect(runtime.execute('return 1;')).rejects.toThrow('sandbox exploded');
     await runtime.dispose();
   });
+
+  it('runs zero-argument tools and rejects stray arguments at check and runtime', async () => {
+    const ping = defineTool({
+      name: 'ping',
+      description: 'Zero-arg ping',
+      output: z.string(),
+      impl: async () => 'pong',
+    });
+    const rt = createRuntime({ tools: [ping], checker: 'in-process' });
+    expect(await rt.execute('return await ping();')).toMatchObject({ ok: true, value: 'pong' });
+    expect(await rt.execute("return await ping('extra');")).toMatchObject({
+      ok: false,
+      phase: 'check',
+    });
+    await rt.dispose();
+
+    const unchecked = createRuntime({ tools: [ping], checker: 'none' });
+    const bad = await unchecked.execute("return await ping('extra' as never);");
+    expect(bad).toMatchObject({ ok: false, phase: 'runtime' });
+    if (!bad.ok && bad.phase === 'runtime') {
+      expect(bad.error.message).toContain('expected no arguments');
+    }
+    await unchecked.dispose();
+  });
 });

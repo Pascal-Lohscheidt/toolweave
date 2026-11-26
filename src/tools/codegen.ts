@@ -48,14 +48,18 @@ export function generateDeclarations(tools: readonly AnyTool[]): string {
 }
 
 function declarationFor(tool: AnyTool): string {
-  const input = toJsonSchema(tool, tool.input, 'input');
   const output = toJsonSchema(tool, tool.output, 'output');
-
-  const inputType = printType(input, 1, tool);
   const outputType = printType(output, 1, tool);
+  const jsdoc = printJsdoc(tool.description.trim().split('\n'), 0);
+
+  if (tool.input === undefined) {
+    return `${jsdoc}\ndeclare function ${tool.name}(): Promise<${outputType}>;`;
+  }
+
+  const input = toJsonSchema(tool, tool.input, 'input');
+  const inputType = printType(input, 1, tool);
   const optionalInput = isObjectSchema(input) && (input.required ?? []).length === 0;
 
-  const jsdoc = printJsdoc(tool.description.trim().split('\n'), 0);
   return `${jsdoc}\ndeclare function ${tool.name}(input${optionalInput ? '?' : ''}: ${inputType}): Promise<${outputType}>;`;
 }
 
@@ -148,7 +152,7 @@ function printObject(schema: JsonSchema, depth: number, tool: AnyTool): string {
       : undefined;
 
   if (props.length === 0) {
-    return record ?? '{}';
+    return record ?? 'Record<string, never>';
   }
 
   const required = new Set(schema.required ?? []);
@@ -177,10 +181,11 @@ const IDENTIFIER_KEY_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 function printJsdoc(lines: string[], depth: number): string {
   const pad = '  '.repeat(depth);
-  if (lines.length === 1) {
-    return `${pad}/** ${lines[0]} */`;
+  const safe = lines.map((l) => l.replace(/\*\//g, '*\\/'));
+  if (safe.length === 1) {
+    return `${pad}/** ${safe[0]} */`;
   }
-  return `${pad}/**\n${lines.map((l) => `${pad} * ${l}`).join('\n')}\n${pad} */`;
+  return `${pad}/**\n${safe.map((l) => `${pad} * ${l}`).join('\n')}\n${pad} */`;
 }
 
 function literal(value: unknown): string {

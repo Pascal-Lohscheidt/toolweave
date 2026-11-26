@@ -4,11 +4,11 @@ import { wrapProgram, wrapperDiagnosticMessage } from '../program/wrap';
 import type { Checker, Diagnostic } from '../types';
 import { CHECK_COMPILER_OPTIONS, DECLS_FILE, MAIN_FILE } from './check-options';
 
-const MAIN = `/toolweave/${MAIN_FILE}`;
-const DECLS = `/toolweave/${DECLS_FILE}`;
-
 // Parsing lib.*.d.ts dominates cold-start cost. Both caches are shared
-// across checker instances so a process pays it once.
+// across checker instances so a process pays it once, while each checker
+// instance gets its own virtual project root so decls/main versions never
+// collide inside the shared DocumentRegistry.
+let nextCheckerId = 0;
 let tsModulePromise: Promise<typeof TS> | undefined;
 let sharedRegistry: TS.DocumentRegistry | undefined;
 const libSnapshotCache = new Map<string, TS.IScriptSnapshot | null>();
@@ -51,33 +51,42 @@ export class InProcessChecker implements Checker {
   private service: TS.LanguageService | undefined;
   private ts: typeof TS | undefined;
   private options: TS.CompilerOptions | undefined;
-  private readonly files = new Map<string, VirtualFile>([
-    [MAIN, { text: '', version: 0 }],
-    [DECLS, { text: '', version: 0 }],
-  ]);
+  private readonly mainPath: string;
+  private readonly declsPath: string;
+  private readonly files: Map<string, VirtualFile>;
+
+  constructor() {
+    const id = ++nextCheckerId;
+    this.mainPath = `/toolweave-${id}/${MAIN_FILE}`;
+    this.declsPath = `/toolweave-${id}/${DECLS_FILE}`;
+    this.files = new Map<string, VirtualFile>([
+      [this.mainPath, { text: '', version: 0 }],
+      [this.declsPath, { text: '', version: 0 }],
+    ]);
+  }
 
   async check(source: string, decls: string): Promise<Diagnostic[]> {
     const ts = (this.ts ??= await loadTypescript());
     this.service ??= this.createService(ts);
 
-    const declsFile = this.files.get(DECLS)!;
+    const declsFile = this.files.get(this.declsPath)!;
     if (declsFile.text !== decls) {
       declsFile.text = decls;
       declsFile.version++;
     }
     const wrapped = wrapProgram(source);
-    const mainFile = this.files.get(MAIN)!;
+    const mainFile = this.files.get(this.mainPath)!;
     mainFile.text = wrapped.text;
     mainFile.version++;
 
     const raw = [
-      ...this.service.getSyntacticDiagnostics(MAIN),
-      ...this.service.getSemanticDiagnostics(MAIN),
+      ...this.service.getSyntacticDiagnostics(this.mainPath),
+      ...this.service.getSemanticDiagnostics(this.mainPath),
     ];
     const sourceLineCount = source.split('\n').length;
     const diagnostics: Diagnostic[] = [];
     for (const d of raw) {
-      if (d.file !== undefined && d.file.fileName !== MAIN) continue;
+      if (d.file !== undefined && d.file.fileName !== this.mainPath) continue;
       let line = 1;
       let column = 1;
       let message = ts.flattenDiagnosticMessageText(d.messageText, ' ');
@@ -126,7 +135,7 @@ export class InProcessChecker implements Checker {
 
     const host: TS.LanguageServiceHost = {
       getCompilationSettings: () => options,
-      getScriptFileNames: () => [DECLS, MAIN],
+      getScriptFileNames: () => [this.declsPath, this.mainPath],
       getScriptVersion: (fileName) => String(files.get(fileName)?.version ?? 1),
       getScriptSnapshot: (fileName) => {
         const virtual = files.get(fileName);

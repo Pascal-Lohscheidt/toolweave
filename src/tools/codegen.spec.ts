@@ -44,6 +44,40 @@ describe('generateDeclarations', () => {
     expect(generateDeclarations([tool])).toContain('declare function listAll(input?: {');
   });
 
+  it('emits zero parameters when input is omitted and Record<string, never> for empty z.object({})', () => {
+    const noInput = defineTool({
+      name: 'ping',
+      description: 'Ping',
+      output: z.string(),
+      impl: async () => 'pong',
+    });
+    const emptyObject = defineTool({
+      name: 'listCities',
+      description: 'List cities',
+      input: z.object({}),
+      output: z.array(z.string()),
+      impl: async () => [],
+    });
+    const decls = generateDeclarations([noInput, emptyObject]);
+    expect(decls).toContain('declare function ping(): Promise<string>;');
+    expect(decls).toContain(
+      'declare function listCities(input?: Record<string, never>): Promise<string[]>;',
+    );
+  });
+
+  it('escapes */ inside descriptions so globs cannot close JSDoc comments early', () => {
+    const globTool = defineTool({
+      name: 'globFiles',
+      description: 'Match files like src/**/*.ts',
+      input: z.object({ pattern: z.string().describe('Glob e.g. **/*.json') }),
+      output: z.array(z.string()),
+      impl: async () => [],
+    });
+    const decls = generateDeclarations([globTool]);
+    expect(decls).toContain('/** Match files like src/**\\/*.ts */');
+    expect(decls).toContain('/** Glob e.g. **\\/*.json */');
+  });
+
   it('renders enums, literals, unions, nullables, tuples, and records', () => {
     const tool = defineTool({
       name: 'kitchenSink',

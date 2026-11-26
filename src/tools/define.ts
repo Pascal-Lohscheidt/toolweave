@@ -1,7 +1,10 @@
 import type { z } from 'zod';
 import { ToolDefinitionError } from '../errors';
 
-export interface ToolConfig<TIn extends z.ZodType, TOut extends z.ZodType> {
+export interface ToolConfig<
+  TIn extends z.ZodType | undefined = undefined,
+  TOut extends z.ZodType = z.ZodType,
+> {
   /**
    * The tool's name as the model will call it. Becomes a global function in
    * the generated program, so it must be a valid JavaScript identifier.
@@ -9,23 +12,25 @@ export interface ToolConfig<TIn extends z.ZodType, TOut extends z.ZodType> {
   name: string;
   /** Shown to the model as JSDoc above the generated declaration. */
   description: string;
-  /** Zod schema for the single input object the tool receives. */
-  input: TIn;
+  /** Zod schema for the single input object the tool receives. Omit for zero-argument tools. */
+  input?: TIn;
   /** Zod schema for the tool's resolved value. */
   output: TOut;
-  /** The host-side implementation. Receives parsed input (defaults applied). */
-  impl: (input: z.output<TIn>) => Promise<z.input<TOut>> | z.input<TOut>;
+  /** The host-side implementation. Receives parsed input (defaults applied), or undefined when `input` is omitted. */
+  impl: (
+    input: TIn extends z.ZodType ? z.output<TIn> : undefined,
+  ) => Promise<z.input<TOut>> | z.input<TOut>;
 }
 
 export interface Tool<
-  TIn extends z.ZodType = z.ZodType,
+  TIn extends z.ZodType | undefined = z.ZodType | undefined,
   TOut extends z.ZodType = z.ZodType,
 > extends ToolConfig<TIn, TOut> {
   readonly kind: 'toolweave.tool';
 }
 
 /** A tool with its schema type parameters erased, as stored by the runtime. */
-export type AnyTool = Tool<z.ZodType, z.ZodType>;
+export type AnyTool = Tool<z.ZodType | undefined, z.ZodType>;
 
 const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
@@ -91,9 +96,10 @@ const RESERVED = new Set([
  * declarations handed to the model, they validate every call crossing the
  * sandbox boundary at runtime, and they type `impl` for the tool author.
  */
-export function defineTool<TIn extends z.ZodType, TOut extends z.ZodType>(
-  config: ToolConfig<TIn, TOut>,
-): Tool<TIn, TOut> {
+export function defineTool<
+  TIn extends z.ZodType | undefined = undefined,
+  TOut extends z.ZodType = z.ZodType,
+>(config: ToolConfig<TIn, TOut>): Tool<TIn, TOut> {
   if (!IDENTIFIER_RE.test(config.name)) {
     throw new ToolDefinitionError(
       `Tool name "${config.name}" is not a valid JavaScript identifier. ` +

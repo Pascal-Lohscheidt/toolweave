@@ -38,4 +38,16 @@ describe('defineTool type inference', () => {
     });
     expectTypeOf(tool.name).toEqualTypeOf<string>();
   });
+
+  it('allows omitting input and types the impl parameter as undefined', () => {
+    defineTool({
+      name: 'ping',
+      description: 'ping',
+      output: z.string(),
+      impl: (input) => {
+        expectTypeOf(input).toEqualTypeOf<undefined>();
+        return 'pong';
+      },
+    });
+  });
 });

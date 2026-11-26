@@ -41,4 +41,15 @@ describe('defineTool', () => {
       ToolDefinitionError,
     );
   });
+
+  it('allows omitting input for zero-argument tools', async () => {
+    const ping = defineTool({
+      name: 'ping',
+      description: 'Health check',
+      output: z.string(),
+      impl: async () => 'pong',
+    });
+    expect(ping.input).toBeUndefined();
+    expect(await ping.impl(undefined)).toBe('pong');
+  });
 });
