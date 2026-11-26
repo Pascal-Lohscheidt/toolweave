@@ -15,10 +15,10 @@
     "@langchain/openai": "^1.0.0",
     "dotenv": "^17.0.0",
     "toolweave": "workspace:*",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^20.19.0",
+    "@types/node": "^22.20.7",
     "jiti": "^2.7.0",
     "typescript": "^5.9.0"
   }

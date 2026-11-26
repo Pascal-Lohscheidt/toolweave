@@ -5,7 +5,7 @@
  * below via a one-shot measurement, because bench iterations only ever see
  * the warm path.
  */
-import { bench, describe } from 'vitest';
+import { type BenchRegistration, describe, test } from 'vitest';
 import { InProcessChecker } from '../../src/checker/inprocess';
 import { TsgoChecker } from '../../src/checker/tsgo';
 import { resolveTsgoBinary } from '../../src/checker/resolve-tsgo';
@@ -38,19 +38,37 @@ try {
 }
 
 describe('warm check latency', () => {
-  bench('in-process / clean program', async () => {
-    await inProcess.check(CLEAN, CONFORMANCE_DECLS);
+  test('clean program', async ({ bench }) => {
+    const entries: BenchRegistration<string>[] = [
+      bench('in-process / clean program', async () => {
+        await inProcess.check(CLEAN, CONFORMANCE_DECLS);
+      }),
+    ];
+    if (tsgo !== undefined) {
+      const checker = tsgo;
+      entries.push(
+        bench('tsgo / clean program', async () => {
+          await checker.check(CLEAN, CONFORMANCE_DECLS);
+        }),
+      );
+    }
+    await bench.compare(...entries);
   });
-  bench('in-process / program with type error', async () => {
-    await inProcess.check(BROKEN, CONFORMANCE_DECLS);
+
+  test('program with type error', async ({ bench }) => {
+    const entries: BenchRegistration<string>[] = [
+      bench('in-process / program with type error', async () => {
+        await inProcess.check(BROKEN, CONFORMANCE_DECLS);
+      }),
+    ];
+    if (tsgo !== undefined) {
+      const checker = tsgo;
+      entries.push(
+        bench('tsgo / program with type error', async () => {
+          await checker.check(BROKEN, CONFORMANCE_DECLS);
+        }),
+      );
+    }
+    await bench.compare(...entries);
   });
-  if (tsgo !== undefined) {
-    const checker = tsgo;
-    bench('tsgo / clean program', async () => {
-      await checker.check(CLEAN, CONFORMANCE_DECLS);
-    });
-    bench('tsgo / program with type error', async () => {
-      await checker.check(BROKEN, CONFORMANCE_DECLS);
-    });
-  }
 });

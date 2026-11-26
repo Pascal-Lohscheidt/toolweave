@@ -78,14 +78,14 @@
   "devDependencies": {
     "@jitl/quickjs-singlefile-mjs-debug-sync": "^0.32.0",
     "@langchain/core": "^1.2.3",
-    "@types/node": "^20.19.0",
+    "@types/node": "^22.20.7",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/coverage-v8": "5.1.1",
     "jiti": "^2.7.0",
     "typescript": "^5.9.0",
-    "vite-plus": "^0.2.5",
-    "vitest": "^4.1.10",
-    "zod": "^4.4.3"
+    "vite-plus": "^1.8.0",
+    "vitest": "5.1.1",
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "@langchain/core": ">=0.3.0",

@@ -87,6 +87,7 @@ describe('generateDeclarations', () => {
       description: 'Intersections and non-string literals',
       input: z.object({
         merged: z.object({ a: z.string() }).and(z.object({ b: z.number() })),
+        openAndClosed: z.record(z.string(), z.number()).and(z.object({ a: z.number() })),
         level: z.union([z.literal(1), z.literal(2), z.literal(3)]),
         flag: z.literal(true),
       }),
@@ -94,7 +95,8 @@ describe('generateDeclarations', () => {
       impl: async () => null,
     });
     const decls = generateDeclarations([tool]);
-    expect(decls).toMatch(/a: string;[\s\S]*\} & \{[\s\S]*b: number;/);
+    expect(decls).toMatch(/merged: \{\s*a: string;\s*b: number;\s*\};/);
+    expect(decls).toMatch(/Record<string, number> & \{\s*a: number;\s*\}/);
     expect(decls).toContain('level: 1 | 2 | 3;');
     expect(decls).toContain('flag: true;');
   });
