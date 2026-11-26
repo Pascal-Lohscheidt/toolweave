@@ -10,6 +10,8 @@ import {
 } from './metrics';
 import { ALL_TASKS, getTask, type Task } from './tasks';
 import type { FailureTag } from './tasks/types';
+import { shopDomain } from './domains/shop';
+import type { Domain } from './domains/types';
 
 export type AgentBundle = ClassicAgentBundle | CodeModeAgentBundle;
 
@@ -172,6 +174,7 @@ export async function runTrial(opts: RunTrialOptions): Promise<TrialResult> {
 }
 
 export interface RunSuiteOptions {
+  domain?: Domain;
   tasks?: Task[];
   arms?: Arm[];
   k?: number;
@@ -182,7 +185,8 @@ export interface RunSuiteOptions {
 }
 
 export async function runSuite(opts: RunSuiteOptions = {}): Promise<SuiteResult> {
-  const tasks = opts.tasks ?? ALL_TASKS;
+  const domain = opts.domain ?? shopDomain;
+  const tasks = opts.tasks ?? domain.tasks;
   const arms = opts.arms ?? (['classic', 'code-mode'] as Arm[]);
   const k = opts.k ?? 3;
   const trials: TrialResult[] = [];
@@ -193,8 +197,8 @@ export async function runSuite(opts: RunSuiteOptions = {}): Promise<SuiteResult>
       bundles.set(
         arm,
         arm === 'classic'
-          ? await buildClassicAgent({ temperature: opts.temperature, model: opts.model })
-          : await buildCodeModeAgent({ temperature: opts.temperature, model: opts.model }),
+          ? await buildClassicAgent({ domain, temperature: opts.temperature, model: opts.model })
+          : await buildCodeModeAgent({ domain, temperature: opts.temperature, model: opts.model }),
       );
     }
 
@@ -220,20 +224,25 @@ export async function runSuite(opts: RunSuiteOptions = {}): Promise<SuiteResult>
     }
   }
 
-  return buildSuiteResult(trials, k, opts.model ?? process.env.BENCH_MODEL);
+  return buildSuiteResult(trials, k, opts.model ?? process.env.BENCH_MODEL, domain.id);
 }
 
 export async function runSingleTask(opts: {
   taskId: string;
   arm: Arm;
+  domain?: Domain;
   k?: number;
   temperature?: number;
   model?: string;
   recursionLimit?: number;
   onTrial?: (result: TrialResult) => void;
 }): Promise<SuiteResult> {
+  const domain = opts.domain ?? shopDomain;
+  const task = domain.tasks.find((t) => t.id === opts.taskId);
+  if (!task) throw new Error(`Unknown task id in domain ${domain.id}: ${opts.taskId}`);
   return runSuite({
-    tasks: [getTask(opts.taskId)],
+    domain,
+    tasks: [task],
     arms: [opts.arm],
     k: opts.k ?? 3,
     temperature: opts.temperature,

@@ -1,4 +1,10 @@
-"""Load SuiteResult JSON and build comparison charts for the Python notebooks."""
+"""Load SuiteResult JSON and build comparison charts for the Python notebooks.
+
+Each `pnpm bench` run writes its own timestamped file (`<timestamp>__<domain>.json`)
+and never overwrites a previous run. `select_runs()` picks the latest run per
+domain by default; set `PINNED_RUN` (or pass `pinned=`) to a timestamp substring
+to pin a specific run instead.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +19,10 @@ import pandas as pd
 PKG_ROOT = Path(__file__).resolve().parents[1]
 RESULTS_DIR = PKG_ROOT / "results"
 LATEST = RESULTS_DIR / "latest.json"
+
+# When None, select_runs() picks the newest run per domain. Set to a timestamp
+# (or any filename substring, e.g. "2026-07-25T14-30") to pin a specific run.
+PINNED_RUN: str | None = None
 
 CLASSIC_COLOR = "#5b7c99"
 CODE_COLOR = "#2a9d8f"
@@ -45,6 +55,73 @@ def load_suite(path: Path | str | None = None, *, allow_demo: bool = False) -> d
             "Or pass allow_demo=True to plot the offline demo intentionally."
         )
     return suite
+
+
+def _resolve_timestamp(suite: dict[str, Any], path: Path) -> str:
+    """Sortable run timestamp: the suite field, else the filename stamp, else mtime."""
+    ts = suite.get("timestamp")
+    if ts:
+        return str(ts)
+    stem = path.stem.split("__")[0]
+    if stem and stem[0].isdigit():
+        return stem
+    return str(path.stat().st_mtime)
+
+
+def load_runs(
+    results_dir: Path | str = RESULTS_DIR, *, allow_demo: bool = False
+) -> list[dict[str, Any]]:
+    """Every timestamped SuiteResult in the results dir, newest first.
+
+    Legacy files without a `timestamp` field (e.g. an old `latest.json`) are
+    skipped, as are `model == "demo"` files unless `allow_demo` is set.
+    """
+    d = Path(results_dir)
+    runs: list[dict[str, Any]] = []
+    for path in sorted(d.glob("*.json")):
+        try:
+            suite = json.loads(path.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        if not isinstance(suite, dict) or "aggregates" not in suite:
+            continue
+        if not suite.get("timestamp"):
+            continue  # legacy / pre-timestamp artifact
+        if suite.get("model") == "demo" and not allow_demo:
+            continue
+        suite["_path"] = str(path)
+        suite["_timestamp"] = _resolve_timestamp(suite, path)
+        suite.setdefault("domain", "unknown")
+        runs.append(suite)
+    runs.sort(key=lambda s: s["_timestamp"], reverse=True)
+    return runs
+
+
+def select_runs(
+    pinned: str | None = None, *, allow_demo: bool = False
+) -> dict[str, dict[str, Any]]:
+    """Map of domain -> chosen suite.
+
+    Default: newest run per domain. If `pinned` (or the module `PINNED_RUN`
+    constant) is set, keep only runs whose file path / timestamp contains it.
+    """
+    sel = pinned if pinned is not None else PINNED_RUN
+    runs = load_runs(allow_demo=allow_demo)
+    if sel is not None:
+        runs = [r for r in runs if sel in r["_path"] or sel in r["_timestamp"]]
+        if not runs:
+            raise FileNotFoundError(f"No run matches PINNED_RUN={sel!r} in {RESULTS_DIR}")
+    chosen: dict[str, dict[str, Any]] = {}
+    for r in runs:  # runs are newest-first, so the first per domain wins
+        chosen.setdefault(r["domain"], r)
+    if not chosen:
+        raise FileNotFoundError(
+            f"No timestamped runs in {RESULTS_DIR}. Run e.g.:\n"
+            "  pnpm bench -- --k 1\n"
+            "  pnpm bench -- --domain fleet --k 1\n"
+            "or, offline: bench_viz.write_demo_runs()"
+        )
+    return dict(sorted(chosen.items()))
 
 
 def aggregates_frame(suite: dict[str, Any]) -> pd.DataFrame:
@@ -164,7 +241,8 @@ def plot_suite_summary(suite: dict[str, Any]) -> None:
             )
 
     fig.suptitle(
-        f"Suite summary · model={suite.get('model') or 'default'} · k={suite.get('k')} · "
+        f"Suite summary · domain={suite.get('domain') or '?'} · "
+        f"model={suite.get('model') or 'default'} · k={suite.get('k')} · "
         f"{int(avgs.iloc[0].taskCount)} tasks",
         fontsize=11,
     )
@@ -316,7 +394,8 @@ def plot_suite(suite: dict[str, Any]) -> None:
             ax.set_ylim(0, 1.05)
         ax.legend(fontsize=8)
     fig.suptitle(
-        f"Per-task breakdown · model={suite.get('model') or 'default'} · k={suite.get('k')}"
+        f"Per-task breakdown · domain={suite.get('domain') or '?'} · "
+        f"model={suite.get('model') or 'default'} · k={suite.get('k')}"
     )
     fig.tight_layout()
     plt.show()
@@ -331,6 +410,102 @@ def plot_suite(suite: dict[str, Any]) -> None:
             )
             print(f"\n{arm} trial pass matrix:")
             _show(pivot.map(lambda v: "✓" if bool(v) else "✗"))
+
+
+def plot_domain(suite: dict[str, Any]) -> None:
+    """Full per-domain dashboard (header + `plot_suite`)."""
+    domain = suite.get("domain") or "?"
+    ts = suite.get("timestamp") or suite.get("_timestamp") or "?"
+    print(f"\n{'=' * 72}\nDomain: {domain}   ({ts}, model={suite.get('model')!r})\n{'=' * 72}")
+    plot_suite(suite)
+
+
+def _domain_scores(suite: dict[str, Any]) -> dict[str, float]:
+    """Per-arm averages for one suite, flattened for the scoreboard."""
+    avgs = suite_averages(suite)
+    out: dict[str, float] = {}
+    for arm, key in (("classic", "classic"), ("code-mode", "code")):
+        sub = avgs[avgs.arm == arm] if not avgs.empty else avgs
+        if avgs.empty or sub.empty:
+            out[f"{key}PassAtK"] = float("nan")
+            out[f"{key}HostCalls"] = float("nan")
+        else:
+            out[f"{key}PassAtK"] = float(sub["avgPassAtK"].iloc[0])
+            out[f"{key}HostCalls"] = float(sub["avgMedianHostCalls"].iloc[0])
+    out["deltaPassAtK"] = out["codePassAtK"] - out["classicPassAtK"]
+    out["hostCallReduction"] = out["classicHostCalls"] - out["codeHostCalls"]
+    return out
+
+
+def global_summary(suites: dict[str, dict[str, Any]]) -> pd.DataFrame:
+    """Scoreboard: one row per domain + a macro-averaged GLOBAL row.
+
+    The GLOBAL row weights each domain equally (not each task), so a large suite
+    does not swamp a small one.
+    """
+    rows: list[dict[str, Any]] = []
+    for domain, suite in suites.items():
+        s = _domain_scores(suite)
+        rows.append(
+            {
+                "domain": domain,
+                "tasks": len({a["taskId"] for a in suite.get("aggregates", [])}),
+                "classicPassAtK": s["classicPassAtK"],
+                "codePassAtK": s["codePassAtK"],
+                "deltaPassAtK": s["deltaPassAtK"],
+                "classicHostCalls": s["classicHostCalls"],
+                "codeHostCalls": s["codeHostCalls"],
+                "hostCallReduction": s["hostCallReduction"],
+            }
+        )
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        num = df.drop(columns=["domain"]).mean(numeric_only=True)
+        global_row = {"domain": "GLOBAL", **{c: num[c] for c in num.index}}
+        global_row["tasks"] = int(df["tasks"].sum())
+        df = pd.concat([df, pd.DataFrame([global_row])], ignore_index=True)
+    return df
+
+
+def plot_global(suites: dict[str, dict[str, Any]]) -> pd.DataFrame:
+    """Per-domain + GLOBAL pass@k bars (classic vs code-mode). Returns the scoreboard."""
+    summary = global_summary(suites)
+    _show(summary.round(3))
+    if summary.empty:
+        return summary
+
+    labels = list(summary["domain"])
+    classic = list(summary["classicPassAtK"])
+    code = list(summary["codePassAtK"])
+    xs = np.arange(len(labels))
+    width = 0.38
+
+    fig, ax = plt.subplots(figsize=(max(6, len(labels) * 1.6), 4.2))
+    b1 = ax.bar(xs - width / 2, classic, width, label="classic", color=CLASSIC_COLOR)
+    b2 = ax.bar(xs + width / 2, code, width, label="code-mode", color=CODE_COLOR)
+    ax.set_xticks(xs)
+    ax.set_xticklabels(labels)
+    ax.set_ylim(0, 1.08)
+    ax.set_ylabel("avg pass@k")
+    ax.set_title("Pass@k by domain (+ GLOBAL macro-average)")
+    ax.legend(fontsize=9)
+    # Mark the GLOBAL group and annotate the code-mode delta on each domain.
+    for i, row in summary.iterrows():
+        if row["domain"] == "GLOBAL":
+            ax.axvspan(i - 0.5, i + 0.5, color="#000000", alpha=0.04)
+        d = row["deltaPassAtK"]
+        if pd.notna(d):
+            ax.text(i, 1.02, f"Δ{d:+.0%}", ha="center", fontsize=8,
+                    color=CODE_COLOR if d >= 0 else "#c0392b")
+    for bars in (b1, b2):
+        for bar in bars:
+            h = bar.get_height()
+            if pd.notna(h):
+                ax.text(bar.get_x() + bar.get_width() / 2, h, f"{h:.0%}",
+                        ha="center", va="bottom", fontsize=7)
+    fig.tight_layout()
+    plt.show()
+    return summary
 
 
 def load_and_plot(
@@ -349,9 +524,8 @@ def load_and_plot(
     return suite
 
 
-def write_demo_latest() -> Path:
-    """Synthetic SuiteResult for offline chart smoke (no LLM)."""
-    demo_tasks = [
+DEMO_TASKS = {
+    "shop": [
         "filter-aggregate",
         "budget-fanout",
         "batch-inventory",
@@ -362,9 +536,37 @@ def write_demo_latest() -> Path:
         "valid-discount-audit",
         "high-rated-products",
         "camping-in-stock-bundle",
-    ]
+    ],
+    "fleet": [
+        "slo-breach-fanout",
+        "critical-firing-alerts",
+        "checkout-version-oncall",
+        "ack-critical-alert",
+        "rollback-checkout-deploy",
+        "latency-seconds-fanout",
+        "service-not-found-recovery",
+        "oncall-for-firing-criticals",
+        "region-rps-aggregate",
+        "highest-cpu-service",
+        "error-budget-fanout",
+    ],
+    "warehouse": [
+        "distinct-active-users",
+        "p95-session-ms",
+        "funnel-conversion",
+        "top-country-revenue",
+        "duplicate-charges",
+        "retention-7day",
+        "busiest-hour",
+        "event-type-breakdown",
+    ],
+}
+
+
+def _demo_suite(domain: str, timestamp: str) -> dict[str, Any]:
+    """Synthetic SuiteResult for one domain (offline chart smoke, no LLM)."""
     trials = []
-    for task_id in demo_tasks:
+    for task_id in DEMO_TASKS[domain]:
         for arm in ("classic", "code-mode"):
             for trial in range(3):
                 passed = arm == "code-mode" or trial == 0
@@ -423,8 +625,10 @@ def write_demo_latest() -> Path:
     def avg(key: str, rows: list) -> float:
         return sum(r[key] for r in rows) / len(rows) if rows else 0.0
 
-    suite = {
+    return {
         "model": "demo",
+        "domain": domain,
+        "timestamp": timestamp,
         "k": 3,
         "trials": trials,
         "aggregates": aggregates,
@@ -436,6 +640,19 @@ def write_demo_latest() -> Path:
             - avg("medianHostCalls", classic),
         },
     }
+
+
+def write_demo_runs() -> list[Path]:
+    """Write one synthetic timestamped run per domain for offline chart smoke."""
+    from datetime import datetime, timezone
+
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    LATEST.write_text(json.dumps(suite, indent=2))
-    return LATEST
+    paths: list[Path] = []
+    for i, domain in enumerate(DEMO_TASKS):
+        # Distinct timestamps so ordering is stable across the demo domains.
+        ts = datetime.now(timezone.utc).replace(microsecond=i).isoformat()
+        suite = _demo_suite(domain, ts)
+        path = RESULTS_DIR / f"{ts.replace(':', '-').replace('.', '-')}__{domain}.json"
+        path.write_text(json.dumps(suite, indent=2))
+        paths.append(path)
+    return paths

@@ -42,6 +42,10 @@ export interface SuiteDelta {
 
 export interface SuiteResult {
   model?: string;
+  /** Domain this suite ran against (e.g. 'shop', 'fleet'). */
+  domain?: string;
+  /** ISO timestamp of when the suite was built. */
+  timestamp: string;
   k: number;
   trials: TrialResult[];
   aggregates: TaskArmAggregate[];
@@ -103,10 +107,13 @@ export function buildSuiteResult(
   trials: TrialResult[],
   k: number,
   model?: string,
+  domain?: string,
 ): SuiteResult {
   const aggregates = aggregateTrials(trials, k);
   return {
     model,
+    domain,
+    timestamp: new Date().toISOString(),
     k,
     trials,
     aggregates,

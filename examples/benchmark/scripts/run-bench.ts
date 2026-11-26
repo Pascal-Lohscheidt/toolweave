@@ -1,16 +1,20 @@
 /**
- * Run the classic vs code-mode suite via jiti and write JSON for Python notebooks.
+ * Run the classic vs code-mode suite for one domain via jiti and write JSON for
+ * the Python notebooks. Every run is saved to its own timestamped file and never
+ * overwrites a previous run; the compare notebook picks the latest per domain.
  *
  *   pnpm bench
+ *   pnpm bench -- --domain fleet
  *   pnpm bench -- --k 1 --task filter-aggregate
  *   pnpm bench -- --stdout          # print SuiteResult JSON to stdout (pipe-friendly)
- *   pnpm bench -- --out path.json   # also write this path (default: results/latest.json)
+ *   pnpm bench -- --out path.json   # write this exact path instead of the timestamped default
  */
 import 'dotenv/config';
-import { mkdir, writeFile, readdir, unlink } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ALL_TASKS, runSuite } from '../harness';
+import { getDomain } from '../domains';
+import { runSuite } from '../harness';
 import type { SuiteResult } from '../metrics';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -20,17 +24,18 @@ const RESULTS_DIR = path.join(PKG_ROOT, 'results');
 function parseArgs(argv: string[]) {
   const out: {
     k: number;
+    domain: string;
     tasks?: string[];
     arms?: Array<'classic' | 'code-mode'>;
     model?: string;
     stdout: boolean;
     out?: string;
-    keep: boolean;
-  } = { k: 3, stdout: false, keep: false };
+  } = { k: 3, domain: 'shop', stdout: false };
   const args = argv.filter((a) => a !== '--');
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === '--k' && args[i + 1]) out.k = Number(args[++i]);
+    else if (a === '--domain' && args[i + 1]) out.domain = args[++i]!;
     else if (a === '--task' && args[i + 1]) {
       out.tasks = (out.tasks ?? []).concat(args[++i]!);
     } else if (a === '--arm' && args[i + 1]) {
@@ -38,18 +43,18 @@ function parseArgs(argv: string[]) {
     } else if (a === '--model' && args[i + 1]) out.model = args[++i];
     else if (a === '--stdout') out.stdout = true;
     else if (a === '--out' && args[i + 1]) out.out = args[++i];
-    else if (a === '--keep') out.keep = true;
     else if (a === '--help' || a === '-h') {
       console.log(`Usage: pnpm bench [options]
 
 Options:
+  --domain id        benchmark domain: shop (default) | fleet
   --k N              trials per task×arm (default 3)
   --task id          filter to task id (repeatable)
   --arm classic|code-mode
   --model name
-  --out path         write SuiteResult JSON (default results/latest.json)
+  --out path         write this exact SuiteResult path
+                     (default: results/<timestamp>__<domain>.json, never overwritten)
   --stdout           also print JSON to stdout (for pipes)
-  --keep             keep previous timestamped copies (default: only latest.json)
 
 Requires ANTHROPIC_API_KEY or OPENAI_API_KEY in .env
 `);
@@ -59,43 +64,33 @@ Requires ANTHROPIC_API_KEY or OPENAI_API_KEY in .env
   return out;
 }
 
-async function writeSuite(suite: SuiteResult, outPath: string, keep: boolean): Promise<void> {
-  await mkdir(RESULTS_DIR, { recursive: true });
-  const json = JSON.stringify(suite, null, 2);
-  await writeFile(outPath, json, 'utf8');
+/** Default per-run path: timestamped + domain-tagged so runs never collide. */
+function defaultOutPath(suite: SuiteResult): string {
+  const stamp = suite.timestamp.replace(/[:.]/g, '-');
+  const domain = suite.domain ?? 'shop';
+  return path.join(RESULTS_DIR, `${stamp}__${domain}.json`);
+}
 
-  if (keep) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    await writeFile(path.join(RESULTS_DIR, `${stamp}.json`), json, 'utf8');
-  } else {
-    // Drop old timestamped artifacts so notebooks always use latest.json
-    const files = await readdir(RESULTS_DIR);
-    await Promise.all(
-      files
-        .filter((f) => f.endsWith('.json') && f !== 'latest.json' && f !== path.basename(outPath))
-        .map((f) => unlink(path.join(RESULTS_DIR, f)).catch(() => {})),
-    );
-    // also clear leftover html/jsonl from the old harness
-    await Promise.all(
-      files
-        .filter((f) => f.endsWith('.html') || f.endsWith('.jsonl'))
-        .map((f) => unlink(path.join(RESULTS_DIR, f)).catch(() => {})),
-    );
-  }
+async function writeSuite(suite: SuiteResult, outPath: string): Promise<void> {
+  await mkdir(RESULTS_DIR, { recursive: true });
+  await writeFile(outPath, JSON.stringify(suite, null, 2), 'utf8');
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  const domain = getDomain(args.domain);
   const tasks = args.tasks
-    ? ALL_TASKS.filter((t) => args.tasks!.includes(t.id))
-    : ALL_TASKS;
-  if (tasks.length === 0) throw new Error('No matching tasks');
+    ? domain.tasks.filter((t) => args.tasks!.includes(t.id))
+    : domain.tasks;
+  if (tasks.length === 0) throw new Error(`No matching tasks in domain ${domain.id}`);
 
   console.error(
-    `Running suite: tasks=${tasks.map((t) => t.id).join(',')} arms=${(args.arms ?? ['classic', 'code-mode']).join(',')} k=${args.k}`,
+    `Running suite: domain=${domain.id} tasks=${tasks.map((t) => t.id).join(',')} ` +
+      `arms=${(args.arms ?? ['classic', 'code-mode']).join(',')} k=${args.k}`,
   );
 
   const suite = await runSuite({
+    domain,
     tasks,
     arms: args.arms,
     k: args.k,
@@ -108,8 +103,8 @@ async function main() {
     },
   });
 
-  const outPath = path.resolve(PKG_ROOT, args.out ?? path.join('results', 'latest.json'));
-  await writeSuite(suite, outPath, args.keep);
+  const outPath = args.out ? path.resolve(PKG_ROOT, args.out) : defaultOutPath(suite);
+  await writeSuite(suite, outPath);
 
   console.error('\nDelta (code-mode − classic):', suite.delta);
   console.error(`Wrote ${outPath}`);

@@ -1,16 +1,9 @@
 import { tool } from '@langchain/core/tools';
 import { createReactAgent } from '@langchain/langgraph/prebuilt';
 import type { AnyTool } from 'toolweave';
+import type { BenchWorld, Domain } from '../domains/types';
 import { pickModel } from '../model';
 import { createAnswerBox, createSubmitAnswerTool, type AnswerBox } from '../submit-answer';
-import { ShopWorld } from '../tools';
-
-const CLASSIC_PROMPT =
-  'You are the assistant of a small outdoor shop. Answer every data question by calling the ' +
-  'available shop tools individually as needed (search, inventory, orders, etc.). ' +
-  'Never answer from memory or hardcode catalog data — stock, orders, and prices change. ' +
-  'When you have the final result, call submit_answer exactly once with the structured answer object. ' +
-  'Do not put the final answer only in chat text.';
 
 function asLangChainTools(hostTools: AnyTool[]) {
   return hostTools.map((t) =>
@@ -35,23 +28,24 @@ function asLangChainTools(hostTools: AnyTool[]) {
 export interface ClassicAgentBundle {
   arm: 'classic';
   agent: ReturnType<typeof createReactAgent>;
-  world: ShopWorld;
+  world: BenchWorld;
   answerBox: AnswerBox;
   dispose: () => Promise<void>;
 }
 
-export async function buildClassicAgent(opts?: {
+export async function buildClassicAgent(opts: {
+  domain: Domain;
   temperature?: number;
   model?: string;
 }): Promise<ClassicAgentBundle> {
-  const world = new ShopWorld();
+  const world = opts.domain.makeWorld();
   const answerBox = createAnswerBox();
   const hostTools = world.createTools();
-  const llm = await pickModel(opts);
+  const llm = await pickModel({ temperature: opts.temperature, model: opts.model });
   const agent = createReactAgent({
     llm,
     tools: [...asLangChainTools(hostTools), createSubmitAnswerTool(answerBox)],
-    prompt: CLASSIC_PROMPT,
+    prompt: opts.domain.classicPrompt,
   });
   return {
     arm: 'classic',
