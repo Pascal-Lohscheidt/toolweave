@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineTool } from '../../src/tools/define';
@@ -105,6 +107,26 @@ export function runCheckerConformance(name: string, makeChecker: () => Checker):
     it('rejects import declarations (no module loader in the sandbox)', async () => {
       const diagnostics = await check("import fs from 'node:fs';\nreturn fs;");
       expect(errorsOn(diagnostics).length).toBeGreaterThan(0);
+    });
+
+    it('blocks typeof import() from probing or leaking host files', async () => {
+      const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+      const pkgPath = path.join(repoRoot, 'package.json');
+      const srcPath = path.join(repoRoot, 'src/errors.ts');
+      const diagnostics = await check(
+        [
+          `type Pkg = typeof import(${JSON.stringify(pkgPath)});`,
+          `type Src = typeof import(${JSON.stringify(srcPath)});`,
+          'const a: number = ({} as Pkg);',
+          'const b: number = ({} as Src);',
+          'return a + b;',
+        ].join('\n'),
+      );
+      const errors = errorsOn(diagnostics);
+      expect(errors.length).toBeGreaterThan(0);
+      const combined = errors.map((e) => e.message).join('\n');
+      expect(combined).not.toContain('dependencies');
+      expect(combined).not.toContain('ToolweaveError');
     });
 
     it('turns a missing top-level return into an actionable diagnostic', async () => {

@@ -16,6 +16,8 @@ export const CHECK_COMPILER_OPTIONS = {
   lib: ['es2023'],
   types: [],
   noEmit: true,
+  noResolve: true,
+  resolveJsonModule: false,
   erasableSyntaxOnly: true,
   skipLibCheck: true,
   forceConsistentCasingInFileNames: true,
