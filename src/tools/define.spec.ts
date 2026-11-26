@@ -50,6 +50,12 @@ describe('defineTool', () => {
       impl: async () => 'pong',
     });
     expect(ping.input).toBeUndefined();
-    expect(await ping.impl(undefined)).toBe('pong');
+    expect(
+      await ping.impl(undefined, {
+        signal: new AbortController().signal,
+        context: undefined,
+        callIndex: 1,
+      }),
+    ).toBe('pong');
   });
 });

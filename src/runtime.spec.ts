@@ -237,4 +237,83 @@ describe('createRuntime', () => {
     }
     expect(disposed).toBe(true);
   });
+
+  it('threads typed host context and callIndex through runtime, session, and execute()', async () => {
+    interface ReqCtx {
+      tenantId: string;
+    }
+    const whoami = defineTool({
+      name: 'whoami',
+      description: 'Return tenant and callIndex',
+      output: z.string(),
+      impl: (_input, ctx: { context: ReqCtx; callIndex: number; signal: AbortSignal }) =>
+        `${ctx.context.tenantId}#${ctx.callIndex}`,
+    });
+
+    await using rt = createRuntime<ReqCtx>({
+      tools: [whoami],
+      checker: 'none',
+      context: { tenantId: 'default' },
+    });
+
+    expect(await rt.execute('return [await whoami(), await whoami()];')).toMatchObject({
+      ok: true,
+      value: ['default#1', 'default#2'],
+    });
+
+    const tenantSession = rt.session({ context: { tenantId: 'acme' } });
+    expect(await tenantSession.execute('return await whoami();')).toMatchObject({
+      ok: true,
+      value: 'acme#1',
+    });
+
+    expect(
+      await tenantSession.execute('return await whoami();', { context: { tenantId: 'override' } }),
+    ).toMatchObject({
+      ok: true,
+      value: 'override#1',
+    });
+  });
+
+  it('propagates AbortSignal to tool impls on external abort and sandbox timeout', async () => {
+    let toolAborted = false;
+    const waitForever = defineTool({
+      name: 'waitForever',
+      description: 'Wait until aborted',
+      output: z.null(),
+      impl: (_input, { signal }) =>
+        new Promise<null>((resolve) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              toolAborted = true;
+              resolve(null);
+            },
+            { once: true },
+          );
+        }),
+    });
+
+    await using rt = createRuntime({
+      tools: [waitForever],
+      checker: 'none',
+      limits: { timeoutMs: 5_000, memoryMb: 16 },
+    });
+
+    // Pre-aborted signal short-circuits before running.
+    const preAborted = new AbortController();
+    preAborted.abort();
+    expect(await rt.execute('return 1;', { signal: preAborted.signal })).toMatchObject({
+      ok: false,
+      phase: 'limit',
+      kind: 'timeout',
+    });
+
+    // Mid-run external abort cancels both sandbox wait and in-flight tool ctx.signal.
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 40);
+    const res = await rt.execute('return await waitForever();', { signal: controller.signal });
+    expect(res).toMatchObject({ ok: false, phase: 'limit', kind: 'timeout' });
+    expect(toolAborted).toBe(true);
+  });
 });

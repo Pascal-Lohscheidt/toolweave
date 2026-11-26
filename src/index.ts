@@ -1,5 +1,11 @@
 export { createRuntime } from './runtime';
-export type { RuntimeOptions, SessionOptions, ToolweaveRuntime, ToolweaveSession } from './runtime';
+export type {
+  ExecuteOptions,
+  RuntimeOptions,
+  SessionOptions,
+  ToolweaveRuntime,
+  ToolweaveSession,
+} from './runtime';
 export { asTool } from './adapters/descriptor';
 export type { AsToolOptions, ExecuteTypescriptToolDescriptor } from './adapters/descriptor';
 export { generateDeclarations } from './tools/codegen';
@@ -11,7 +17,7 @@ export { FallbackChecker } from './checker/fallback';
 export { QuickJSSandbox } from './sandbox/quickjs';
 export type { QuickJSSandboxOptions } from './sandbox/quickjs';
 export { defineTool } from './tools/define';
-export type { Tool, AnyTool, ToolConfig } from './tools/define';
+export type { Tool, AnyTool, ToolConfig, ToolContext } from './tools/define';
 export type {
   InferSchemaInput,
   InferSchemaOutput,

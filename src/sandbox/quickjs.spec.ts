@@ -178,4 +178,20 @@ describe('QuickJSSandbox', () => {
     ).rejects.toThrow(SandboxTimeoutError);
     expect(Date.now() - start).toBeLessThan(600);
   }, 10_000);
+
+  it('aborts immediately when signal is already aborted or aborts during an async wait', async () => {
+    const syncAbort = new AbortController();
+    await expect(
+      run(
+        'async function __main__() { return await triggerAbort(); }\n__main__();',
+        {
+          triggerAbort: () => {
+            syncAbort.abort();
+            return new Promise(() => {});
+          },
+        },
+        { signal: syncAbort.signal },
+      ),
+    ).rejects.toThrow(SandboxTimeoutError);
+  });
 });

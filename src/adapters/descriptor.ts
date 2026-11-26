@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ExecutionResult } from '../types';
-import type { ToolweaveSession } from '../runtime';
+import type { ExecuteOptions, ToolweaveSession } from '../runtime';
 
 /**
  * The framework-neutral `execute_typescript` tool: the port every framework
@@ -9,12 +9,12 @@ import type { ToolweaveSession } from '../runtime';
  * diagnostic formatting and repair-budget messaging stay identical across
  * frameworks.
  */
-export interface ExecuteTypescriptToolDescriptor {
+export interface ExecuteTypescriptToolDescriptor<TCtx = unknown> {
   name: 'execute_typescript';
   description: string;
   inputSchema: z.ZodType<{ code: string }>;
   inputJsonSchema: Record<string, unknown>;
-  execute(input: { code: string }): Promise<string>;
+  execute(input: { code: string }, options?: ExecuteOptions<TCtx>): Promise<string>;
 }
 
 export interface AsToolOptions {
@@ -29,10 +29,10 @@ const DEFAULT_MAX_OUTPUT_CHARS = 64_000;
  * Built entirely on the public runtime interface — custom adapters can do
  * the same, or wrap this descriptor.
  */
-export function asTool(
-  runtime: ToolweaveSession,
+export function asTool<TCtx = unknown>(
+  runtime: ToolweaveSession<TCtx>,
   options?: AsToolOptions,
-): ExecuteTypescriptToolDescriptor {
+): ExecuteTypescriptToolDescriptor<TCtx> {
   const maxOutputChars = options?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
   return {
     name: 'execute_typescript',
@@ -50,8 +50,8 @@ export function asTool(
       },
       required: ['code'],
     },
-    execute: async ({ code }) =>
-      capOutput(renderResult(await runtime.execute(code)), maxOutputChars),
+    execute: async ({ code }, execOptions) =>
+      capOutput(renderResult(await runtime.execute(code, execOptions)), maxOutputChars),
   };
 }
 

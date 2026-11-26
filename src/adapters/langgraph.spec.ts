@@ -40,4 +40,24 @@ describe('asLangGraphTool', () => {
     expect(result).toContain('Type errors:');
     runtime.resetRepairs();
   });
+
+  it('forwards LangGraph RunnableConfig configurable context and signal into tool impls', async () => {
+    const readTenant = defineTool({
+      name: 'readTenant',
+      description: 'Read tenant from LangGraph configurable context',
+      output: z.string(),
+      impl: (_input, ctx: { context: { tenantId?: string } | undefined }) =>
+        ctx.context?.tenantId ?? 'missing',
+    });
+    await using ctxRuntime = createRuntime<{ tenantId?: string }>({
+      tools: [readTenant],
+      checker: 'none',
+    });
+    const ctxTool = asLangGraphTool(ctxRuntime);
+    const out = await ctxTool.invoke(
+      { code: 'return await readTenant();' },
+      { configurable: { tenantId: 'org-42' } },
+    );
+    expect(out).toContain('"org-42"');
+  });
 });

@@ -1,9 +1,19 @@
 import { ToolDefinitionError } from '../errors';
 import type { InferSchemaInput, InferSchemaOutput, ToolSchema } from './standard-schema';
 
+export interface ToolContext<TCtx = unknown> {
+  /** Aborted when the sandbox run finishes, hits a limit, or the caller's `signal` aborts. */
+  signal: AbortSignal;
+  /** Per-execution / per-session host context (e.g. `{ userId, tenantId }`). */
+  context: TCtx;
+  /** 1-based index of this tool call within the current program run. */
+  callIndex: number;
+}
+
 export interface ToolConfig<
   TIn extends ToolSchema | undefined = undefined,
   TOut extends ToolSchema = ToolSchema,
+  TCtx = unknown,
 > {
   /**
    * The tool's name as the model will call it. Becomes a global function in
@@ -16,21 +26,23 @@ export interface ToolConfig<
   input?: TIn;
   /** Schema (Zod v4 or any Standard Schema v1 + JSON Schema) for the tool's resolved value. */
   output: TOut;
-  /** The host-side implementation. Receives parsed input (defaults applied), or undefined when `input` is omitted. */
+  /** The host-side implementation. Receives parsed input (or undefined) and per-run `ToolContext`. */
   impl: (
     input: TIn extends ToolSchema ? InferSchemaOutput<TIn> : undefined,
+    ctx: ToolContext<TCtx>,
   ) => Promise<InferSchemaInput<TOut>> | InferSchemaInput<TOut>;
 }
 
 export interface Tool<
   TIn extends ToolSchema | undefined = ToolSchema | undefined,
   TOut extends ToolSchema = ToolSchema,
-> extends ToolConfig<TIn, TOut> {
+  TCtx = unknown,
+> extends ToolConfig<TIn, TOut, TCtx> {
   readonly kind: 'toolweave.tool';
 }
 
 /** A tool with its schema type parameters erased, as stored by the runtime. */
-export type AnyTool = Tool<ToolSchema | undefined, ToolSchema>;
+export type AnyTool<TCtx = unknown> = Tool<ToolSchema | undefined, ToolSchema, TCtx>;
 
 const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
@@ -99,7 +111,8 @@ const RESERVED = new Set([
 export function defineTool<
   TIn extends ToolSchema | undefined = undefined,
   TOut extends ToolSchema = ToolSchema,
->(config: ToolConfig<TIn, TOut>): Tool<TIn, TOut> {
+  TCtx = unknown,
+>(config: ToolConfig<TIn, TOut, TCtx>): Tool<TIn, TOut, TCtx> {
   if (!IDENTIFIER_RE.test(config.name)) {
     throw new ToolDefinitionError(
       `Tool name "${config.name}" is not a valid JavaScript identifier. ` +

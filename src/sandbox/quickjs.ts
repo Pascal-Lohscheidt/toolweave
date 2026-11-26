@@ -76,9 +76,10 @@ export class QuickJSSandbox implements Sandbox {
     };
     let interrupted = false;
     let memoryExceeded = false;
+    const externalSignal = options?.signal;
     runtime.setInterruptHandler(() => {
       const now = Date.now();
-      if (now > deadline || now > sliceDeadline) {
+      if (externalSignal?.aborted || now > deadline || now > sliceDeadline) {
         interrupted = true;
         return true;
       }
@@ -120,7 +121,7 @@ export class QuickJSSandbox implements Sandbox {
       promiseHandle.dispose();
       runtime.executePendingJobs();
 
-      const outcome = await Promise.race([settled, deadlinePromise(deadline)]);
+      const outcome = await Promise.race([settled, deadlinePromise(deadline, externalSignal)]);
       if (outcome === TIMED_OUT) {
         interrupted = true;
         throw new SandboxTimeoutError(
@@ -306,11 +307,26 @@ type SettledResult = Awaited<ReturnType<QuickJSContext['resolvePromise']>>;
 
 const TIMED_OUT = Symbol('timeout');
 
-function deadlinePromise(deadline: number): Promise<typeof TIMED_OUT> {
+function deadlinePromise(deadline: number, signal?: AbortSignal): Promise<typeof TIMED_OUT> {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(TIMED_OUT), Math.max(0, deadline - Date.now()) + 50);
+    if (signal?.aborted) {
+      resolve(TIMED_OUT);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(TIMED_OUT);
+    };
+    const timer = setTimeout(
+      () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve(TIMED_OUT);
+      },
+      Math.max(0, deadline - Date.now()) + 50,
+    );
     // Never keep the host process alive just for a sandbox deadline.
     if (typeof timer === 'object' && 'unref' in timer) timer.unref();
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 

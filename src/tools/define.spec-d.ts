@@ -1,6 +1,6 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
-import { defineTool } from './define';
+import { defineTool, type ToolContext } from './define';
 import type { ToolSchema } from './standard-schema';
 
 describe('defineTool type inference', () => {
@@ -63,6 +63,18 @@ describe('defineTool type inference', () => {
       impl: (input) => {
         expectTypeOf(input).toEqualTypeOf<{ count: number }>();
         return ['ok'];
+      },
+    });
+  });
+
+  it('passes typed ToolContext as the second impl parameter', () => {
+    defineTool<undefined, z.ZodString, { userId: string }>({
+      name: 'currentUser',
+      description: 'current user',
+      output: z.string(),
+      impl: (_input, ctx) => {
+        expectTypeOf(ctx).toEqualTypeOf<ToolContext<{ userId: string }>>();
+        return ctx.context.userId;
       },
     });
   });

@@ -35,7 +35,7 @@ export const GLOBALS_PRELUDE = `declare const console: {
  * Compile tool definitions into the TypeScript declaration text handed to
  * the model and used by every checker backend.
  */
-export function generateDeclarations(tools: readonly AnyTool[]): string {
+export function generateDeclarations<TCtx = unknown>(tools: readonly AnyTool<TCtx>[]): string {
   const seen = new Set<string>();
   for (const tool of tools) {
     if (seen.has(tool.name)) {
@@ -43,7 +43,7 @@ export function generateDeclarations(tools: readonly AnyTool[]): string {
     }
     seen.add(tool.name);
   }
-  const decls = tools.map(declarationFor);
+  const decls = tools.map((t) => declarationFor(t as AnyTool));
   return [GLOBALS_PRELUDE, ...decls].join('\n\n') + '\n';
 }
 

@@ -49,6 +49,8 @@ export interface SandboxLimits {
 
 export interface SandboxRunOptions {
   limits?: SandboxLimits;
+  /** Host cancellation signal; aborting interrupts both CPU loops and pending tool awaits. */
+  signal?: AbortSignal;
   /** Receives each console.log/error line emitted by the guest. */
   onLog?: (line: string) => void;
 }
