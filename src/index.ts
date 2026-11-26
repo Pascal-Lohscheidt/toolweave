@@ -30,11 +30,13 @@ export type {
   CheckerKind,
   Diagnostic,
   ExecutionResult,
+  ExecutionStats,
   Sandbox,
   SandboxBinding,
   SandboxKind,
   SandboxLimits,
   SandboxRunOptions,
+  ToolCallEvent,
 } from './types';
 export {
   CheckerUnavailableError,

@@ -153,10 +153,11 @@ describe('limits', () => {
     const res = await noisy.execute(
       'console.log("abcdefghij");\nfor (let i = 0; i < 10; i++) console.log(String(i));\nreturn 1;',
     );
-    expect(res).toEqual({
+    expect(res).toMatchObject({
       ok: true,
       value: 1,
       logs: ['abcde... (truncated)', '0', '1', '... (truncated after 3 log lines)'],
+      stats: { toolCalls: 0 },
     });
     await noisy.dispose();
   }, 10_000);

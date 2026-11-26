@@ -20,10 +20,12 @@ import type {
   Checker,
   CheckerKind,
   ExecutionResult,
+  ExecutionStats,
   Sandbox,
   SandboxBinding,
   SandboxKind,
   SandboxLimits,
+  ToolCallEvent,
 } from './types';
 
 export interface RuntimeOptions<TCtx = unknown> {
@@ -42,6 +44,8 @@ export interface RuntimeOptions<TCtx = unknown> {
   limits?: Partial<SandboxLimits>;
   /** Default host context passed to every `tool.impl(input, ctx)` unless overridden per session/call. */
   context?: TCtx;
+  /** Observer invoked after every host tool call inside a sandbox run. */
+  onToolCall?: (event: ToolCallEvent) => void;
 }
 
 export interface ExecuteOptions<TCtx = unknown> {
@@ -49,6 +53,8 @@ export interface ExecuteOptions<TCtx = unknown> {
   signal?: AbortSignal;
   /** Per-execution host context passed to `tool.impl(input, ctx)`. */
   context?: TCtx;
+  /** Per-execution observer invoked after every host tool call. */
+  onToolCall?: (event: ToolCallEvent) => void;
 }
 
 export interface SessionOptions<TCtx = unknown> {
@@ -56,6 +62,8 @@ export interface SessionOptions<TCtx = unknown> {
   maxRepairs?: number;
   /** Default host context for every `execute()` call on this session. */
   context?: TCtx;
+  /** Session-scoped observer invoked after every host tool call. */
+  onToolCall?: (event: ToolCallEvent) => void;
 }
 
 export interface ToolweaveSession<TCtx = unknown> {
@@ -99,14 +107,27 @@ export function createRuntime<TCtx = unknown>(
 
   async function executeForSession(
     code: string,
-    sessionState: { repairAttempts: number; maxRepairs: number; context: TCtx },
+    sessionState: {
+      repairAttempts: number;
+      maxRepairs: number;
+      context: TCtx;
+      onToolCall: ((event: ToolCallEvent) => void) | undefined;
+    },
     execOptions?: ExecuteOptions<TCtx>,
   ): Promise<ExecutionResult> {
     if (execOptions?.signal?.aborted) {
-      return { ok: false, phase: 'limit', kind: 'timeout', logs: [] };
+      return {
+        ok: false,
+        phase: 'limit',
+        kind: 'timeout',
+        logs: [],
+        stats: { checkMs: 0, runMs: 0, toolCalls: 0 },
+      };
     }
 
+    const checkStart = performance.now();
     const diagnostics = await checker.check(code, decls);
+    const checkMs = performance.now() - checkStart;
     const errors = diagnostics.filter((d) => d.severity === 'error');
     if (errors.length > 0) {
       sessionState.repairAttempts++;
@@ -115,10 +136,12 @@ export function createRuntime<TCtx = unknown>(
         phase: 'check',
         diagnostics,
         repairsRemaining: Math.max(0, sessionState.maxRepairs - sessionState.repairAttempts),
+        stats: { checkMs, runMs: 0, toolCalls: 0 },
       };
     }
     sessionState.repairAttempts = 0;
 
+    const runStart = performance.now();
     const wrapped = wrapProgram(code);
     const js = stripTypes(wrapped.text) + EXECUTE_SUFFIX;
     const logs: string[] = [];
@@ -147,13 +170,32 @@ export function createRuntime<TCtx = unknown>(
 
     const effectiveContext =
       execOptions?.context !== undefined ? execOptions.context : sessionState.context;
+    const listeners = [options.onToolCall, sessionState.onToolCall, execOptions?.onToolCall].filter(
+      (fn): fn is (event: ToolCallEvent) => void => fn !== undefined,
+    );
+    const emitToolCall = (event: ToolCallEvent) => {
+      for (const listener of listeners) {
+        try {
+          listener(event);
+        } catch {
+          // Never let a telemetry observer break sandbox execution.
+        }
+      }
+    };
+
     const gate = createRunBindings(
       options.tools,
       limits.maxToolCalls,
       limits.maxConcurrentToolCalls,
       runAbort.signal,
       effectiveContext,
+      emitToolCall,
     );
+    const buildStats = (): ExecutionStats => ({
+      checkMs,
+      runMs: performance.now() - runStart,
+      toolCalls: gate.toolCalls(),
+    });
     try {
       const value = await sandbox.run(js, gate.bindings, {
         limits,
@@ -161,12 +203,12 @@ export function createRuntime<TCtx = unknown>(
         onLog,
       });
       if (gate.exceededToolCalls()) {
-        return { ok: false, phase: 'limit', kind: 'tool-calls', logs };
+        return { ok: false, phase: 'limit', kind: 'tool-calls', logs, stats: buildStats() };
       }
-      return { ok: true, value, logs };
+      return { ok: true, value, logs, stats: buildStats() };
     } catch (error) {
       if (gate.exceededToolCalls()) {
-        return { ok: false, phase: 'limit', kind: 'tool-calls', logs };
+        return { ok: false, phase: 'limit', kind: 'tool-calls', logs, stats: buildStats() };
       }
       const limitKind =
         error instanceof SandboxTimeoutError
@@ -177,7 +219,7 @@ export function createRuntime<TCtx = unknown>(
               ? 'stack'
               : undefined;
       if (limitKind !== undefined) {
-        return { ok: false, phase: 'limit', kind: limitKind, logs };
+        return { ok: false, phase: 'limit', kind: limitKind, logs, stats: buildStats() };
       }
       if (error instanceof SandboxRuntimeError) {
         return {
@@ -191,6 +233,7 @@ export function createRuntime<TCtx = unknown>(
             guestStack: error.guestStack,
           },
           logs,
+          stats: buildStats(),
         };
       }
       throw error;
@@ -208,6 +251,7 @@ export function createRuntime<TCtx = unknown>(
       context: (sessionOptions?.context !== undefined
         ? sessionOptions.context
         : options.context) as TCtx,
+      onToolCall: sessionOptions?.onToolCall,
     };
     return {
       declarations: () => decls,
@@ -255,47 +299,71 @@ async function invokeTool<TCtx>(
   tool: AnyTool<TCtx>,
   args: readonly unknown[],
   ctx: ToolContext<TCtx>,
+  emitToolCall: (event: ToolCallEvent) => void,
 ): Promise<unknown> {
-  let inputData: unknown = undefined;
-  if (tool.input === undefined) {
-    if (args.length > 0 && args[0] !== undefined) {
-      throw new ToolCallError(
-        tool.name,
-        `Invalid input for tool "${tool.name}": expected no arguments.`,
-      );
-    }
-  } else {
-    const parsed = await tool.input['~standard'].validate(args[0] ?? {});
-    if (parsed.issues) {
-      throw new ToolCallError(
-        tool.name,
-        `Invalid input for tool "${tool.name}": ${formatSchemaIssues(parsed.issues)}`,
-      );
-    }
-    inputData = parsed.value;
-  }
-  let result: unknown;
+  const start = performance.now();
+  let inputData: unknown = args[0];
   try {
-    result = await (tool.impl as (input: unknown, ctx: ToolContext<TCtx>) => unknown)(
-      inputData,
-      ctx,
-    );
-  } catch (cause) {
-    throw new ToolCallError(
-      tool.name,
-      `Tool "${tool.name}" failed: ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
+    if (tool.input === undefined) {
+      if (args.length > 0 && args[0] !== undefined) {
+        throw new ToolCallError(
+          tool.name,
+          `Invalid input for tool "${tool.name}": expected no arguments.`,
+        );
+      }
+      inputData = undefined;
+    } else {
+      const parsed = await tool.input['~standard'].validate(args[0] ?? {});
+      if (parsed.issues) {
+        throw new ToolCallError(
+          tool.name,
+          `Invalid input for tool "${tool.name}": ${formatSchemaIssues(parsed.issues)}`,
+        );
+      }
+      inputData = parsed.value;
+    }
+    let result: unknown;
+    try {
+      result = await (tool.impl as (input: unknown, ctx: ToolContext<TCtx>) => unknown)(
+        inputData,
+        ctx,
+      );
+    } catch (cause) {
+      throw new ToolCallError(
+        tool.name,
+        `Tool "${tool.name}" failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+        { cause },
+      );
+    }
+    const output = await tool.output['~standard'].validate(result);
+    if (output.issues) {
+      throw new ToolCallError(
+        tool.name,
+        `Tool "${tool.name}" returned a value that does not match its output schema: ` +
+          formatSchemaIssues(output.issues),
+      );
+    }
+    emitToolCall({
+      name: tool.name,
+      input: inputData,
+      output: output.value,
+      ok: true,
+      durationMs: performance.now() - start,
+      callIndex: ctx.callIndex,
+    });
+    return output.value;
+  } catch (error) {
+    emitToolCall({
+      name: tool.name,
+      input: inputData,
+      /* v8 ignore next -- invokeTool only throws ToolCallError instances */
+      error: error instanceof Error ? error.message : String(error),
+      ok: false,
+      durationMs: performance.now() - start,
+      callIndex: ctx.callIndex,
+    });
+    throw error;
   }
-  const output = await tool.output['~standard'].validate(result);
-  if (output.issues) {
-    throw new ToolCallError(
-      tool.name,
-      `Tool "${tool.name}" returned a value that does not match its output schema: ` +
-        formatSchemaIssues(output.issues),
-    );
-  }
-  return output.value;
 }
 
 function createRunBindings<TCtx>(
@@ -304,12 +372,15 @@ function createRunBindings<TCtx>(
   maxConcurrentToolCalls: number,
   signal: AbortSignal,
   context: TCtx,
+  emitToolCall: (event: ToolCallEvent) => void,
 ): {
   bindings: Record<string, SandboxBinding>;
   exceededToolCalls: () => boolean;
+  toolCalls: () => number;
   abortQueued: () => void;
 } {
   let totalCalls = 0;
+  let completedOrStarted = 0;
   let exceeded = false;
   let active = 0;
   let aborted = false;
@@ -332,8 +403,9 @@ function createRunBindings<TCtx>(
         throw new SandboxTimeoutError('Execution cancelled.');
       }
       active++;
+      completedOrStarted++;
       try {
-        return await invokeTool(tool, args, { signal, context, callIndex });
+        return await invokeTool(tool, args, { signal, context, callIndex }, emitToolCall);
       } finally {
         active--;
         waiters.shift()?.();
@@ -344,6 +416,7 @@ function createRunBindings<TCtx>(
   return {
     bindings,
     exceededToolCalls: () => exceeded,
+    toolCalls: () => completedOrStarted,
     abortQueued: () => {
       aborted = true;
       while (waiters.length > 0) waiters.shift()?.();

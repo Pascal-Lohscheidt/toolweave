@@ -56,10 +56,11 @@ describe('end-to-end execute()', () => {
         'return weather[0];',
       ].join('\n'),
     );
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       ok: true,
       value: { city: 'rome', tempC: 31 },
       logs: ['checked 2 cities'],
+      stats: { toolCalls: 3 },
     });
   });
 

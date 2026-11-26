@@ -316,4 +316,57 @@ describe('createRuntime', () => {
     expect(res).toMatchObject({ ok: false, phase: 'limit', kind: 'timeout' });
     expect(toolAborted).toBe(true);
   });
+
+  it('records ExecutionStats and fires onToolCall observers without letting observer errors break runs', async () => {
+    const failSometimes = defineTool({
+      name: 'step',
+      description: 'Fails on negative input',
+      input: z.object({ n: z.number() }),
+      output: z.number(),
+      impl: async ({ n }) => {
+        if (n < 0) throw new Error('negative');
+        return n * 10;
+      },
+    });
+
+    const events: Array<{
+      name: string;
+      ok: boolean;
+      callIndex: number;
+      output?: unknown;
+      error?: string;
+    }> = [];
+    await using rt = createRuntime({
+      tools: [failSometimes],
+      checker: 'in-process',
+      onToolCall: (e) => {
+        events.push({
+          name: e.name,
+          ok: e.ok,
+          callIndex: e.callIndex,
+          output: e.output,
+          error: e.error,
+        });
+        throw new Error('broken telemetry listener');
+      },
+    });
+
+    const checkFail = await rt.execute('return await step({ n: "bad" });');
+    expect(checkFail.stats).toMatchObject({ runMs: 0, toolCalls: 0 });
+    expect(checkFail.stats.checkMs).toBeGreaterThanOrEqual(0);
+
+    const perCallEvents: number[] = [];
+    const ok = await rt.execute(
+      'const a = await step({ n: 2 }); try { await step({ n: -1 }); } catch {} return a;',
+      { onToolCall: (e) => perCallEvents.push(e.callIndex) },
+    );
+    expect(ok).toMatchObject({ ok: true, value: 20, stats: { toolCalls: 2 } });
+    expect(ok.stats.runMs).toBeGreaterThan(0);
+    expect(perCallEvents).toEqual([1, 2]);
+    expect(events).toMatchObject([
+      { name: 'step', ok: true, callIndex: 1, output: 20 },
+      { name: 'step', ok: false, callIndex: 2 },
+    ]);
+    expect(events[1]!.error).toContain('negative');
+  });
 });

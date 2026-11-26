@@ -68,21 +68,55 @@ export interface Sandbox {
   dispose?(): Promise<void>;
 }
 
+export interface ExecutionStats {
+  /** Time spent type-checking in milliseconds. */
+  checkMs: number;
+  /** Time spent transpiling and executing in the sandbox in milliseconds (0 when check fails). */
+  runMs: number;
+  /** Number of host tool invocations attempted during this run. */
+  toolCalls: number;
+}
+
+export interface ToolCallEvent {
+  /** Name of the invoked tool. */
+  name: string;
+  /** Parsed input passed to `impl` (or raw argument if input validation failed). */
+  input: unknown;
+  /** Validated output returned by `impl` when `ok` is true. */
+  output?: unknown;
+  /** Error message when `ok` is false. */
+  error?: string;
+  /** True when input validation, `impl`, and output validation all succeeded. */
+  ok: boolean;
+  /** Wall-clock duration of this tool call in milliseconds. */
+  durationMs: number;
+  /** 1-based index of this tool call within the current program run. */
+  callIndex: number;
+}
+
 /** Structured outcome of `runtime.execute()`. Discriminate on `ok`, then `phase`. */
 export type ExecutionResult =
-  | { ok: true; value: unknown; logs: string[] }
-  | { ok: false; phase: 'check'; diagnostics: Diagnostic[]; repairsRemaining: number }
+  | { ok: true; value: unknown; logs: string[]; stats: ExecutionStats }
+  | {
+      ok: false;
+      phase: 'check';
+      diagnostics: Diagnostic[];
+      repairsRemaining: number;
+      stats: ExecutionStats;
+    }
   | {
       ok: false;
       phase: 'runtime';
       error: { name: string; message: string; line?: number; guestStack?: string };
       logs: string[];
+      stats: ExecutionStats;
     }
   | {
       ok: false;
       phase: 'limit';
       kind: 'timeout' | 'memory' | 'stack' | 'tool-calls';
       logs: string[];
+      stats: ExecutionStats;
     };
 
 export type CheckerKind = 'tsgo' | 'in-process' | 'none';
