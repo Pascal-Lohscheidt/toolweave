@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createRuntime } from './runtime';
 import { defineTool } from './tools/define';
+import type { ToolSchema } from './tools/standard-schema';
 
 const echo = defineTool({
   name: 'echo',
@@ -126,6 +127,71 @@ describe('createRuntime', () => {
     expect(bad).toMatchObject({ ok: false, phase: 'runtime' });
     if (!bad.ok && bad.phase === 'runtime') {
       expect(bad.error.message).toContain('expected no arguments');
+    }
+    await unchecked.dispose();
+  });
+
+  it('supports non-Zod Standard Schema v1 + Standard JSON Schema v1 tools', async () => {
+    const customInput: ToolSchema<{ name?: string }, { name: string }> = {
+      '~standard': {
+        version: 1,
+        vendor: 'custom',
+        validate: async (val) => {
+          const obj = (typeof val === 'object' && val !== null ? val : {}) as { name?: unknown };
+          if (obj.name !== undefined && typeof obj.name !== 'string') {
+            return { issues: [{ message: 'Expected string', path: [{ key: 'name' }] }] };
+          }
+          return { value: { name: obj.name ?? 'world' } };
+        },
+        jsonSchema: {
+          input: () => ({
+            type: 'object',
+            properties: { name: { type: 'string', default: 'world' } },
+          }),
+          output: () => ({
+            type: 'object',
+            properties: { name: { type: 'string' } },
+            required: ['name'],
+          }),
+        },
+      },
+    };
+    const customOutput: ToolSchema<string, string> = {
+      '~standard': {
+        version: 1,
+        vendor: 'custom',
+        validate: (val) =>
+          typeof val === 'string'
+            ? { value: val }
+            : { issues: [{ message: 'Expected string', path: ['result'] }] },
+        jsonSchema: {
+          input: () => ({ type: 'string' }),
+          output: () => ({ type: 'string' }),
+        },
+      },
+    };
+
+    const greet = defineTool({
+      name: 'greet',
+      description: 'Greet via Standard Schema',
+      input: customInput,
+      output: customOutput,
+      impl: async ({ name }) => `hello ${name}`,
+    });
+
+    const rt = createRuntime({ tools: [greet], checker: 'in-process' });
+    expect(rt.declarations()).toContain('declare function greet(input?: {');
+    expect(await rt.execute('return await greet();')).toMatchObject({
+      ok: true,
+      value: 'hello world',
+    });
+    await rt.dispose();
+
+    const unchecked = createRuntime({ tools: [greet], checker: 'none' });
+    const bad = await unchecked.execute('return await greet({ name: 123 as never });');
+    expect(bad).toMatchObject({ ok: false, phase: 'runtime' });
+    if (!bad.ok && bad.phase === 'runtime') {
+      expect(bad.error.message).toContain('name: Expected string');
     }
     await unchecked.dispose();
   });

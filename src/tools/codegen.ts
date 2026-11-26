@@ -1,6 +1,6 @@
-import { z } from 'zod';
 import { ToolDefinitionError } from '../errors';
 import type { AnyTool } from './define';
+import type { ToolSchema } from './standard-schema';
 
 interface JsonSchema {
   type?: string | string[];
@@ -63,9 +63,9 @@ function declarationFor(tool: AnyTool): string {
   return `${jsdoc}\ndeclare function ${tool.name}(input${optionalInput ? '?' : ''}: ${inputType}): Promise<${outputType}>;`;
 }
 
-function toJsonSchema(tool: AnyTool, schema: z.ZodType, io: 'input' | 'output'): JsonSchema {
+function toJsonSchema(tool: AnyTool, schema: ToolSchema, io: 'input' | 'output'): JsonSchema {
   try {
-    return z.toJSONSchema(schema, { io }) as JsonSchema;
+    return schema['~standard'].jsonSchema[io]({ target: 'draft-2020-12' }) as JsonSchema;
   } catch (cause) {
     throw new ToolDefinitionError(
       `Tool "${tool.name}": ${io} schema cannot be represented as a TypeScript declaration ` +

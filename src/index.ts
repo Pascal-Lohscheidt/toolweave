@@ -13,6 +13,13 @@ export type { QuickJSSandboxOptions } from './sandbox/quickjs';
 export { defineTool } from './tools/define';
 export type { Tool, AnyTool, ToolConfig } from './tools/define';
 export type {
+  InferSchemaInput,
+  InferSchemaOutput,
+  StandardJSONSchemaV1,
+  StandardSchemaV1,
+  ToolSchema,
+} from './tools/standard-schema';
+export type {
   Checker,
   CheckerKind,
   Diagnostic,

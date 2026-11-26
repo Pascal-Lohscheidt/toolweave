@@ -1,4 +1,3 @@
-import type { z } from 'zod';
 import {
   SandboxMemoryError,
   SandboxRuntimeError,
@@ -7,6 +6,7 @@ import {
   SandboxToolCallLimitError,
   ToolCallError,
 } from './errors';
+import type { StandardSchemaV1 } from './tools/standard-schema';
 import { EXECUTE_SUFFIX, wrapProgram } from './program/wrap';
 import { QuickJSSandbox } from './sandbox/quickjs';
 import { FallbackChecker } from './checker/fallback';
@@ -195,14 +195,14 @@ function buildBindings(tools: readonly AnyTool[]): Record<string, SandboxBinding
           );
         }
       } else {
-        const parsed = tool.input.safeParse(args[0] ?? {});
-        if (!parsed.success) {
+        const parsed = await tool.input['~standard'].validate(args[0] ?? {});
+        if (parsed.issues) {
           throw new ToolCallError(
             tool.name,
-            `Invalid input for tool "${tool.name}": ${formatZodError(parsed.error)}`,
+            `Invalid input for tool "${tool.name}": ${formatSchemaIssues(parsed.issues)}`,
           );
         }
-        inputData = parsed.data;
+        inputData = parsed.value;
       }
       let result: unknown;
       try {
@@ -214,15 +214,15 @@ function buildBindings(tools: readonly AnyTool[]): Record<string, SandboxBinding
           { cause },
         );
       }
-      const output = tool.output.safeParse(result);
-      if (!output.success) {
+      const output = await tool.output['~standard'].validate(result);
+      if (output.issues) {
         throw new ToolCallError(
           tool.name,
           `Tool "${tool.name}" returned a value that does not match its output schema: ` +
-            formatZodError(output.error),
+            formatSchemaIssues(output.issues),
         );
       }
-      return output.data;
+      return output.value;
     };
   }
   return bindings;
@@ -279,8 +279,13 @@ function createRunBindings(
   };
 }
 
-function formatZodError(error: z.ZodError): string {
-  return error.issues
-    .map((i) => (i.path.length > 0 ? `${i.path.join('.')}: ${i.message}` : i.message))
+function formatSchemaIssues(issues: readonly StandardSchemaV1.Issue[]): string {
+  return issues
+    .map((i) => {
+      const path = (i.path ?? []).map((seg) =>
+        typeof seg === 'object' && seg !== null && 'key' in seg ? String(seg.key) : String(seg),
+      );
+      return path.length > 0 ? `${path.join('.')}: ${i.message}` : i.message;
+    })
     .join('; ');
 }

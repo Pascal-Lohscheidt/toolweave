@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
 import { defineTool } from './define';
+import type { ToolSchema } from './standard-schema';
 
 describe('defineTool type inference', () => {
   it('types impl input from the input schema, with defaults applied', () => {
@@ -47,6 +48,21 @@ describe('defineTool type inference', () => {
       impl: (input) => {
         expectTypeOf(input).toEqualTypeOf<undefined>();
         return 'pong';
+      },
+    });
+  });
+
+  it('infers input/output types from any Standard Schema v1 ToolSchema', () => {
+    const inSchema = {} as ToolSchema<{ count?: number }, { count: number }>;
+    const outSchema = {} as ToolSchema<string[], string[]>;
+    defineTool({
+      name: 'repeat',
+      description: 'repeat',
+      input: inSchema,
+      output: outSchema,
+      impl: (input) => {
+        expectTypeOf(input).toEqualTypeOf<{ count: number }>();
+        return ['ok'];
       },
     });
   });

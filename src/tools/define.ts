@@ -1,9 +1,9 @@
-import type { z } from 'zod';
 import { ToolDefinitionError } from '../errors';
+import type { InferSchemaInput, InferSchemaOutput, ToolSchema } from './standard-schema';
 
 export interface ToolConfig<
-  TIn extends z.ZodType | undefined = undefined,
-  TOut extends z.ZodType = z.ZodType,
+  TIn extends ToolSchema | undefined = undefined,
+  TOut extends ToolSchema = ToolSchema,
 > {
   /**
    * The tool's name as the model will call it. Becomes a global function in
@@ -12,25 +12,25 @@ export interface ToolConfig<
   name: string;
   /** Shown to the model as JSDoc above the generated declaration. */
   description: string;
-  /** Zod schema for the single input object the tool receives. Omit for zero-argument tools. */
+  /** Schema (Zod v4 or any Standard Schema v1 + JSON Schema) for the input object. Omit for zero-argument tools. */
   input?: TIn;
-  /** Zod schema for the tool's resolved value. */
+  /** Schema (Zod v4 or any Standard Schema v1 + JSON Schema) for the tool's resolved value. */
   output: TOut;
   /** The host-side implementation. Receives parsed input (defaults applied), or undefined when `input` is omitted. */
   impl: (
-    input: TIn extends z.ZodType ? z.output<TIn> : undefined,
-  ) => Promise<z.input<TOut>> | z.input<TOut>;
+    input: TIn extends ToolSchema ? InferSchemaOutput<TIn> : undefined,
+  ) => Promise<InferSchemaInput<TOut>> | InferSchemaInput<TOut>;
 }
 
 export interface Tool<
-  TIn extends z.ZodType | undefined = z.ZodType | undefined,
-  TOut extends z.ZodType = z.ZodType,
+  TIn extends ToolSchema | undefined = ToolSchema | undefined,
+  TOut extends ToolSchema = ToolSchema,
 > extends ToolConfig<TIn, TOut> {
   readonly kind: 'toolweave.tool';
 }
 
 /** A tool with its schema type parameters erased, as stored by the runtime. */
-export type AnyTool = Tool<z.ZodType | undefined, z.ZodType>;
+export type AnyTool = Tool<ToolSchema | undefined, ToolSchema>;
 
 const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
@@ -97,8 +97,8 @@ const RESERVED = new Set([
  * sandbox boundary at runtime, and they type `impl` for the tool author.
  */
 export function defineTool<
-  TIn extends z.ZodType | undefined = undefined,
-  TOut extends z.ZodType = z.ZodType,
+  TIn extends ToolSchema | undefined = undefined,
+  TOut extends ToolSchema = ToolSchema,
 >(config: ToolConfig<TIn, TOut>): Tool<TIn, TOut> {
   if (!IDENTIFIER_RE.test(config.name)) {
     throw new ToolDefinitionError(
