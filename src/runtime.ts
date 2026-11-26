@@ -42,14 +42,28 @@ export interface RuntimeOptions {
   limits?: Partial<SandboxLimits>;
 }
 
-export interface ToolweaveRuntime {
+export interface SessionOptions {
+  /** Override `maxRepairs` for this session. Defaults to the parent runtime's `maxRepairs`. */
+  maxRepairs?: number;
+}
+
+export interface ToolweaveSession {
   /** The generated tool declarations — hand this to the model in its prompt. */
   declarations(): string;
   /** Check → transpile → run one generated program. Never calls an LLM. */
   execute(code: string): Promise<ExecutionResult>;
-  /** Reset the repair counter, e.g. when a new conversation starts. */
+  /** Reset this session's repair counter, e.g. when a new conversation turn starts. */
   resetRepairs(): void;
+}
+
+export interface ToolweaveRuntime extends ToolweaveSession {
+  /**
+   * Create an isolated per-request / per-conversation session with its own
+   * repair budget while sharing this runtime's warm checker and sandbox.
+   */
+  session(options?: SessionOptions): ToolweaveSession;
   dispose(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
 }
 
 const DEFAULT_LIMITS: Required<SandboxLimits> = {
@@ -69,21 +83,30 @@ export function createRuntime(options: RuntimeOptions): ToolweaveRuntime {
   const limits: Required<SandboxLimits> = { ...DEFAULT_LIMITS, ...options.limits };
   const maxRepairs = options.maxRepairs ?? 2;
   const baseBindings = buildBindings(options.tools);
-  let repairAttempts = 0;
 
-  async function execute(code: string): Promise<ExecutionResult> {
+  function runCheckedProgram(
+    code: string,
+    sessionState: { repairAttempts: number; maxRepairs: number },
+  ): Promise<ExecutionResult> {
+    return executeForSession(code, sessionState);
+  }
+
+  async function executeForSession(
+    code: string,
+    sessionState: { repairAttempts: number; maxRepairs: number },
+  ): Promise<ExecutionResult> {
     const diagnostics = await checker.check(code, decls);
     const errors = diagnostics.filter((d) => d.severity === 'error');
     if (errors.length > 0) {
-      repairAttempts++;
+      sessionState.repairAttempts++;
       return {
         ok: false,
         phase: 'check',
         diagnostics,
-        repairsRemaining: Math.max(0, maxRepairs - repairAttempts),
+        repairsRemaining: Math.max(0, sessionState.maxRepairs - sessionState.repairAttempts),
       };
     }
-    repairAttempts = 0;
+    sessionState.repairAttempts = 0;
 
     const wrapped = wrapProgram(code);
     const js = stripTypes(wrapped.text) + EXECUTE_SUFFIX;
@@ -152,16 +175,33 @@ export function createRuntime(options: RuntimeOptions): ToolweaveRuntime {
     }
   }
 
+  function session(sessionOptions?: SessionOptions): ToolweaveSession {
+    const state = {
+      repairAttempts: 0,
+      maxRepairs: sessionOptions?.maxRepairs ?? maxRepairs,
+    };
+    return {
+      declarations: () => decls,
+      execute: (code) => runCheckedProgram(code, state),
+      resetRepairs: () => {
+        state.repairAttempts = 0;
+      },
+    };
+  }
+
+  const defaultSession = session();
+  const dispose = async () => {
+    await checker.dispose?.();
+    await sandbox.dispose?.();
+  };
+
   return {
-    declarations: () => decls,
-    execute,
-    resetRepairs: () => {
-      repairAttempts = 0;
-    },
-    dispose: async () => {
-      await checker.dispose?.();
-      await sandbox.dispose?.();
-    },
+    declarations: defaultSession.declarations,
+    execute: defaultSession.execute,
+    resetRepairs: defaultSession.resetRepairs,
+    session,
+    dispose,
+    [Symbol.asyncDispose]: dispose,
   };
 }
 

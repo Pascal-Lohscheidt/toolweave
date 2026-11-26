@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ExecutionResult } from '../types';
-import type { ToolweaveRuntime } from '../runtime';
+import type { ToolweaveSession } from '../runtime';
 
 /**
  * The framework-neutral `execute_typescript` tool: the port every framework
@@ -30,7 +30,7 @@ const DEFAULT_MAX_OUTPUT_CHARS = 64_000;
  * the same, or wrap this descriptor.
  */
 export function asTool(
-  runtime: ToolweaveRuntime,
+  runtime: ToolweaveSession,
   options?: AsToolOptions,
 ): ExecuteTypescriptToolDescriptor {
   const maxOutputChars = options?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;

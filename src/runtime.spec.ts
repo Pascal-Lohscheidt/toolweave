@@ -195,4 +195,46 @@ describe('createRuntime', () => {
     }
     await unchecked.dispose();
   });
+
+  it('isolates repair budgets across concurrent runtime.session() instances', async () => {
+    const s1 = runtime.session({ maxRepairs: 2 });
+    const s2 = runtime.session({ maxRepairs: 1 });
+
+    expect(s1.declarations()).toContain('declare function echo');
+
+    // Failing in s1 does not consume s2's repair budget.
+    const r1 = await s1.execute('return await echo({ message: 42 });');
+    expect(r1).toMatchObject({ ok: false, phase: 'check', repairsRemaining: 1 });
+
+    const r2 = await s2.execute('return await echo({ message: 42 });');
+    expect(r2).toMatchObject({ ok: false, phase: 'check', repairsRemaining: 0 });
+
+    // Resetting s2 leaves s1 untouched.
+    s2.resetRepairs();
+    const r1Next = await s1.execute('return await echo({ message: 42 });');
+    expect(r1Next).toMatchObject({ ok: false, phase: 'check', repairsRemaining: 0 });
+
+    s1.resetRepairs();
+    expect(await s1.execute("return await echo({ message: 'ok' });")).toMatchObject({
+      ok: true,
+      value: 'ok',
+    });
+  });
+
+  it('supports Symbol.asyncDispose for await using cleanup', async () => {
+    let disposed = false;
+    {
+      await using scoped = createRuntime({
+        tools: [echo],
+        checker: {
+          check: async () => [],
+          dispose: async () => {
+            disposed = true;
+          },
+        },
+      });
+      expect(await scoped.execute('return 7;')).toMatchObject({ ok: true, value: 7 });
+    }
+    expect(disposed).toBe(true);
+  });
 });

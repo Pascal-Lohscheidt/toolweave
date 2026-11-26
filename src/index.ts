@@ -1,5 +1,5 @@
 export { createRuntime } from './runtime';
-export type { RuntimeOptions, ToolweaveRuntime } from './runtime';
+export type { RuntimeOptions, SessionOptions, ToolweaveRuntime, ToolweaveSession } from './runtime';
 export { asTool } from './adapters/descriptor';
 export type { AsToolOptions, ExecuteTypescriptToolDescriptor } from './adapters/descriptor';
 export { generateDeclarations } from './tools/codegen';
