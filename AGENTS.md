@@ -48,8 +48,8 @@ const searchDocs = defineTool({
 // 2. Build the runtime. Every option has a working default.
 const runtime = createRuntime({
   tools: [searchDocs],
-  checker: 'tsgo',    // 'tsgo' (default) | 'in-process' | 'none' | custom Checker
-  sandbox: 'quickjs', // 'quickjs' | custom Sandbox
+  checker: 'tsgo',    // 'tsgo' (default) | 'in-process' | 'in-process-worker' | 'none' | custom Checker
+  sandbox: 'quickjs', // 'quickjs' | 'quickjs-worker' (off-thread worker pool for servers) | custom Sandbox
   maxRepairs: 2,
   limits: { timeoutMs: 10_000, memoryMb: 64 },
 });

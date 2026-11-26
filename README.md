@@ -109,8 +109,8 @@ const searchDocs = defineTool({
 
 const runtime = createRuntime({
   tools: [searchDocs],
-  checker: 'tsgo', // 'tsgo' | 'in-process' | 'none' | custom Checker
-  sandbox: 'quickjs', // 'quickjs' | custom Sandbox
+  checker: 'tsgo', // 'tsgo' | 'in-process' | 'in-process-worker' | 'none' | custom Checker
+  sandbox: 'quickjs', // 'quickjs' | 'quickjs-worker' | custom Sandbox
   maxRepairs: 2,
   limits: { timeoutMs: 10_000, memoryMb: 64 },
 });
@@ -200,11 +200,12 @@ The type-check is the only expensive step, and its cost is dominated by backend 
 lives behind one interface with swappable backends. Measured on an M-series laptop
 (`pnpm bench`):
 
-| Backend          | Cold (first check) | Warm check | Needs                             |
-| ---------------- | ------------------ | ---------- | --------------------------------- |
-| `tsgo` (default) | ~60ms              | **~0.4ms** | `@typescript/native-preview`      |
-| `in-process`     | ~280ms             | ~1.2ms     | `typescript` (>=5.5 <7)           |
-| `none`           | —                  | —          | nothing (skips checking entirely) |
+| Backend             | Cold (first check) | Warm check | Needs                                                |
+| ------------------- | ------------------ | ---------- | ---------------------------------------------------- |
+| `tsgo` (default)    | ~60ms              | **~0.4ms** | `@typescript/native-preview`                         |
+| `in-process`        | ~280ms             | ~1.2ms     | `typescript` (>=5.5 <7)                              |
+| `in-process-worker` | ~310ms             | ~2.0ms     | `typescript` (>=5.5 <7), off the host event loop     |
+| `none`              | —                  | —          | nothing (skips checking entirely)                    |
 
 - `tsgo` speaks LSP to one long-lived `tsgo --lsp` subprocess (TypeScript 7 dropped the classic
   programmatic API). If the binary is missing, toolweave **falls back to `in-process`
@@ -231,6 +232,11 @@ no `.wasm` resolution issues in bundlers or test runners):
 - **Source-true errors**: type stripping via [amaro](https://github.com/nodejs/amaro) replaces
   types with whitespace, so guest stack lines map back to the model's program with a constant
   offset — no source maps.
+- **Worker-thread mode for multi-user servers (`sandbox: 'quickjs-worker'` / `WorkerQuickJSSandbox`)**:
+  runs QuickJS inside a `node:worker_threads` pool so synchronous guest loops and heavy table
+  aggregations never block the host's Node.js event loop. Host tool bindings stay on the main
+  thread and cross a `MessageChannel` via structured clone (~copy per call for large payloads);
+  `timeoutMs` and `AbortSignal` aborts call `worker.terminate()` immediately and replace the worker.
 - The `Sandbox` interface is pluggable for isolated-vm / Worker / E2B-style backends.
 
 ## API at a glance

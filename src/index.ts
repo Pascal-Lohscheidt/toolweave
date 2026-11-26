@@ -11,11 +11,14 @@ export type { AsToolOptions, ExecuteTypescriptToolDescriptor } from './adapters/
 export { generateDeclarations } from './tools/codegen';
 export { NoneChecker } from './checker/none';
 export { InProcessChecker } from './checker/inprocess';
+export { WorkerInProcessChecker } from './checker/inprocess-worker';
 export { TsgoChecker } from './checker/tsgo';
 export type { TsgoCheckerOptions } from './checker/tsgo';
 export { FallbackChecker } from './checker/fallback';
 export { QuickJSSandbox } from './sandbox/quickjs';
 export type { QuickJSSandboxOptions } from './sandbox/quickjs';
+export { WorkerQuickJSSandbox } from './sandbox/quickjs-worker';
+export type { WorkerQuickJSSandboxOptions } from './sandbox/quickjs-worker';
 export { defineTool } from './tools/define';
 export type { Tool, AnyTool, ToolConfig, ToolContext } from './tools/define';
 export type {

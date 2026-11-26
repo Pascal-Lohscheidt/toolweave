@@ -119,5 +119,5 @@ export type ExecutionResult =
       stats: ExecutionStats;
     };
 
-export type CheckerKind = 'tsgo' | 'in-process' | 'none';
-export type SandboxKind = 'quickjs';
+export type CheckerKind = 'tsgo' | 'in-process' | 'in-process-worker' | 'none';
+export type SandboxKind = 'quickjs' | 'quickjs-worker';

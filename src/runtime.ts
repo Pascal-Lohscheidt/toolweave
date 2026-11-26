@@ -9,8 +9,10 @@ import {
 import type { StandardSchemaV1 } from './tools/standard-schema';
 import { EXECUTE_SUFFIX, wrapProgram } from './program/wrap';
 import { QuickJSSandbox } from './sandbox/quickjs';
+import { getSharedWorkerQuickJSSandbox } from './sandbox/quickjs-worker';
 import { FallbackChecker } from './checker/fallback';
 import { InProcessChecker } from './checker/inprocess';
+import { WorkerInProcessChecker } from './checker/inprocess-worker';
 import { NoneChecker } from './checker/none';
 import { TsgoChecker } from './checker/tsgo';
 import { generateDeclarations } from './tools/codegen';
@@ -285,6 +287,8 @@ function resolveChecker(choice: CheckerKind | Checker): Checker {
       return new NoneChecker();
     case 'in-process':
       return new InProcessChecker();
+    case 'in-process-worker':
+      return new WorkerInProcessChecker();
     case 'tsgo':
       return new FallbackChecker(new TsgoChecker(), () => new InProcessChecker(), 'tsgo');
   }
@@ -292,7 +296,12 @@ function resolveChecker(choice: CheckerKind | Checker): Checker {
 
 function resolveSandbox(choice: SandboxKind | Sandbox): Sandbox {
   if (typeof choice !== 'string') return choice;
-  return new QuickJSSandbox();
+  switch (choice) {
+    case 'quickjs':
+      return new QuickJSSandbox();
+    case 'quickjs-worker':
+      return getSharedWorkerQuickJSSandbox();
+  }
 }
 
 async function invokeTool<TCtx>(
